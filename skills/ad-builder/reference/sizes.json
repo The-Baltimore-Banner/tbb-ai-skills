@@ -1,0 +1,85 @@
+{
+  "_about": "The ad sizes, the byte limit, and the layout of each size. scripts/build_ads.py loads this file. Boxes are [x, y, width, height] in pixels. Font sizes are in pixels. A text field fits when it wraps into max_lines or fewer lines, inside its box, at a font size between min_px and max_px. short_headline: \"prefer\" uses the short headline when there is one; \"fallback\" uses it only when the headline does not fit; absent means the size never uses it.",
+  "spec_version": 1,
+  "max_bytes": 50000,
+  "max_bytes_note": "50 KB is read as 50,000 bytes until someone confirms whether 51,200 is allowed. The limit applies to the final file on disk.",
+  "encoding": {
+    "png_colors": [256, 128, 64, 32],
+    "jpeg_qualities": [90, 80, 70, 60, 50, 40]
+  },
+  "colors": {
+    "default_background": "#FFFFFF",
+    "default_accent": "#1F3A5F",
+    "dark_text": "#111111",
+    "light_text": "#FFFFFF",
+    "border": "#C8C8C8",
+    "min_text_contrast": 4.5
+  },
+  "sizes": [
+    {
+      "id": "728x90",
+      "name": "Leaderboard",
+      "width": 728,
+      "height": 90,
+      "align": "left",
+      "accent_bar": "left",
+      "logo": [16, 12, 150, 66],
+      "headline": {"box": [186, 8, 392, 74], "max_lines": 2, "max_px": 28, "min_px": 15, "short_headline": "fallback"},
+      "body": null,
+      "cta": {"box": [594, 23, 120, 44], "max_px": 18, "min_px": 12},
+      "budget": {"headline": 45, "short_headline": 30, "cta": 14}
+    },
+    {
+      "id": "300x250",
+      "name": "Medium rectangle",
+      "width": 300,
+      "height": 250,
+      "align": "center",
+      "accent_bar": "top",
+      "logo": [24, 18, 252, 56],
+      "headline": {"box": [16, 84, 268, 72], "max_lines": 3, "max_px": 26, "min_px": 15},
+      "body": {"box": [16, 158, 268, 38], "max_lines": 2, "max_px": 15, "min_px": 11},
+      "cta": {"box": [55, 202, 190, 36], "max_px": 17, "min_px": 12},
+      "budget": {"headline": 45, "body": 70, "cta": 18}
+    },
+    {
+      "id": "300x600",
+      "name": "Half page",
+      "width": 300,
+      "height": 600,
+      "align": "center",
+      "accent_bar": "top",
+      "logo": [30, 36, 240, 110],
+      "headline": {"box": [20, 170, 260, 180], "max_lines": 5, "max_px": 38, "min_px": 20},
+      "body": {"box": [24, 362, 252, 128], "max_lines": 6, "max_px": 19, "min_px": 13},
+      "cta": {"box": [40, 516, 220, 52], "max_px": 22, "min_px": 14},
+      "budget": {"headline": 60, "body": 140, "cta": 18}
+    },
+    {
+      "id": "320x50",
+      "name": "Mobile banner",
+      "width": 320,
+      "height": 50,
+      "align": "left",
+      "accent_bar": null,
+      "logo": [6, 6, 66, 38],
+      "headline": {"box": [78, 3, 146, 44], "max_lines": 2, "max_px": 17, "min_px": 11, "short_headline": "prefer"},
+      "body": null,
+      "cta": {"box": [230, 9, 84, 32], "max_px": 13, "min_px": 9},
+      "budget": {"headline": 28, "short_headline": 28, "cta": 12}
+    },
+    {
+      "id": "975x250",
+      "name": "Newsletter",
+      "width": 975,
+      "height": 250,
+      "align": "left",
+      "accent_bar": "left",
+      "logo": [36, 40, 240, 170],
+      "headline": {"box": [306, 34, 440, 106], "max_lines": 2, "max_px": 40, "min_px": 22},
+      "body": {"box": [306, 144, 440, 72], "max_lines": 3, "max_px": 20, "min_px": 14},
+      "cta": {"box": [770, 95, 175, 60], "max_px": 22, "min_px": 14},
+      "budget": {"headline": 60, "body": 130, "cta": 18}
+    }
+  ]
+}
