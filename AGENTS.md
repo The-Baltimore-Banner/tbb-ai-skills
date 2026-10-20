@@ -132,6 +132,9 @@ Repo-specific rules:
   - `SKILL.md`: the shared instructions.
   - `reference/`: shared specs and rules that the instructions point to.
   - `scripts/`: shared code that the platform runs in its sandbox.
+  - `assets/`: shared files that the scripts need, such as fonts. Optional.
+    Every file here needs a license that allows redistribution, recorded next
+    to it.
   - `claude/`: packaging and the publish guide for claude.ai.
   - `chatgpt/`: the exact GPT configuration and the publish guide for ChatGPT
     Enterprise.

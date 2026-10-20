@@ -1,6 +1,7 @@
 # Ad Builder
 
-Status: planned. Nothing is built yet.
+Status: the Claude version is built and tested locally, but not yet published
+or run on claude.ai. The ChatGPT version is not started.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -12,17 +13,20 @@ Jira: Story BBA1-4629, under the AI Tooling for Sales epic (BBA1-4428).
 
 ## Inputs
 
-- **Advertiser logo:** the seller uploads it, it is picked up from a known
-  location, or the skill finds it on its own (for example, from the advertiser's
-  website).
+- **Advertiser logo:** the seller uploads it. The skill can find the logo on the
+  advertiser's website and tell the seller where it is, but the seller must
+  upload the file (see "Known limits"). With no logo, the ads show the
+  advertiser's name in its place.
 - **Ad copy:** the seller supplies it, the client supplies it, or the skill
-  drafts it.
-- **Article context:** an indexed set of articles in SharePoint.
+  drafts it. The seller approves drafted copy before the skill builds the ads.
+- **Article context:** an indexed set of articles in SharePoint, through the
+  Microsoft 365 connector, when it is set up.
 
 ## Output
 
-One image per size, downloadable as a set. Each file must be **50 KB or
-smaller**.
+One image per size, plus a zip of all five. Each file must be **50 KB or
+smaller**, which the script reads as 50,000 bytes. The sizes, the limit, and the
+layouts are in [`reference/sizes.json`](reference/sizes.json).
 
 | Size | Name |
 |---|---|
@@ -32,9 +36,66 @@ smaller**.
 | 320x50 | Mobile banner |
 | 975x250 | Newsletter |
 
-## The hard part
+## How it works
 
-The five sizes have very different shapes, from a thin 320x50 strip to a tall
-300x600 panel. So one design cannot just be scaled. Each size has to be laid out
-again: what fits, what gets dropped, and how the logo, copy, and call to action
-are arranged. It still has to look good and stay under 50 KB.
+- [`SKILL.md`](SKILL.md) tells the assistant how to talk to the seller, collect
+  the inputs, write and approve copy, run the script, and hand over the ads.
+- [`scripts/build_ads.py`](scripts/build_ads.py) makes every ad. The assistant
+  supplies only content, in the format of
+  [`reference/request-format.md`](reference/request-format.md).
+  - Each size has its own layout. The small sizes drop the body copy, and the
+    mobile banner uses the short headline.
+  - Text shrinks to fit, down to a minimum size. If it still does not fit, the
+    script stops and names the size, the field, and a target length. It never
+    cuts copy.
+  - Text colors are chosen for contrast (at least 4.5:1).
+  - Each image is saved with every PNG and JPEG setting in the spec. The script
+    keeps the setting closest to the original that is at or under the limit,
+    measured on disk.
+  - The set is all or nothing. If one size fails, the script publishes no files.
+  - `manifest.json` in each set records the inputs, where each one came from,
+    and the encoder setting and byte count of each file.
+- [`assets/fonts/`](assets/fonts/) holds Liberation Sans (SIL Open Font
+  License, in `OFL.txt`). The ads look the same in every sandbox, whatever fonts
+  the sandbox has.
+- [`claude/`](claude/) holds the claude.ai packaging: `build_zip.py` makes the
+  upload zip, `PUBLISH.md` is the publish guide, and `sandbox_probe.py` reports
+  what a claude.ai sandbox provides.
+
+## Requirements
+
+- Python 3.9 or newer.
+- Pillow 8.2 or newer, with PNG and JPEG support. The script checks this and
+  tells the seller in plain words if it is missing.
+- No network access and no credentials.
+
+## Where it has run
+
+| Platform | Date | Result |
+|---|---|---|
+| Local (Python 3.11, Pillow 13.0.0) | 2026-10-20 | Tests pass. |
+| Local (Python 3.9, Pillow 8.2.0, the oldest supported) | 2026-10-20 | Tests pass. |
+| claude.ai | not yet | Run `claude/sandbox_probe.py` first. See `claude/PUBLISH.md`. |
+| ChatGPT Enterprise | not yet | |
+
+## Known limits
+
+- **A found logo must be uploaded by the seller.** Nothing documented shows that
+  the assistant can save an image from the web into the claude.ai sandbox, and
+  Enterprise organizations turn sandbox network access off by default. So the
+  skill tells the seller where the logo is, and the seller uploads it.
+- **SVG, PDF, and Illustrator logos do not work.** The seller must send a PNG or
+  JPG.
+- **SharePoint is optional.** It works only when an Owner has added the
+  Microsoft 365 connector and a Microsoft admin has granted consent. Without it,
+  the skill writes copy from what the seller and the advertiser's website give.
+- **The ads are static images.** Animated ads and HTML5 ads are not in scope.
+
+## Open questions
+
+- Is the limit 50,000 bytes or 51,200 bytes? The script uses 50,000 until
+  someone confirms.
+- What is the SharePoint article set, and where is it?
+- Who reviews copy that the skill drafts, and logos that it finds, before they
+  go to a client? Today the seller approves them in the chat.
+- Who owns each platform version?

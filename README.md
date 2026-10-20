@@ -26,6 +26,7 @@ skills/
     SKILL.md        shared instructions: the conversation, the inputs, the review rules
     reference/      shared specs and rules the instructions point to
     scripts/        shared code, run in the platform's sandbox (both run Python)
+    assets/         shared files the scripts need, such as fonts (optional)
     claude/         how it is packaged and shared on claude.ai
     chatgpt/        the exact GPT configuration, and a short guide to publishing it
 tests/              checks on the shared scripts
@@ -39,4 +40,15 @@ repo.
 
 | Skill | Status | For | Ticket |
 |---|---|---|---|
-| [Ad Builder](skills/ad-builder/) | Planned | Sales | BBA1-4629 |
+| [Ad Builder](skills/ad-builder/) | Claude version built, not yet published | Sales | BBA1-4629 |
+
+## Run the tests
+
+The tests need Python 3 with Pillow and pytest. Run these commands from the
+root of the repo:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest tests
+```
