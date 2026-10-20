@@ -73,7 +73,7 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 
 | Platform | Date | Result |
 |---|---|---|
-| Local (Python 3.12, Pillow 13.0.0) | 2026-10-20 | Tests pass. |
+| Local (Python 3.11, Pillow 13.0.0) | 2026-10-20 | Tests pass. |
 | Local (Python 3.9, Pillow 8.2.0, the oldest supported) | 2026-10-20 | Tests pass. |
 | claude.ai | not yet | Run `claude/sandbox_probe.py` first. See `claude/PUBLISH.md`. |
 | ChatGPT Enterprise | not yet | |

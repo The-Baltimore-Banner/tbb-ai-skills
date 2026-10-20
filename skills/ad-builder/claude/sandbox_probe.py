@@ -36,7 +36,6 @@ try:
             formats[fmt] = f"fails: {exc}"
     report["save_formats"] = formats
     draw = ImageDraw.Draw(Image.new("RGB", (100, 30)))
-    report["textbbox"] = list(draw.textbbox((0, 0), "Ag", font=ImageFont.load_default()))
     report["rounded_rectangle"] = hasattr(draw, "rounded_rectangle")
     report["freetype"] = bool(getattr(ImageFont, "core", None) and hasattr(ImageFont.core, "getfont"))
 except ImportError:
