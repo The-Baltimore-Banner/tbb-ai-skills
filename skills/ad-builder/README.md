@@ -75,10 +75,18 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 |---|---|---|
 | Local (Python 3.11, Pillow 13.0.0) | 2026-10-20 | Tests pass. |
 | Local (Python 3.9, Pillow 8.2.0, the oldest supported) | 2026-10-20 | Tests pass. |
-| claude.ai | not yet | Run `claude/sandbox_probe.py` first. See `claude/PUBLISH.md`. |
+| Local (Python 3.12.3, Pillow 12.1.1, the claude.ai sandbox versions) | 2026-10-20 | Tests pass. |
+| claude.ai sandbox probe | 2026-10-20 | Python 3.12.3, Pillow 12.1.1, PNG/JPEG/WebP saving, FreeType. Skill folders under `/mnt/skills` are read-only; `/tmp` and `/mnt/user-data/outputs` are writable. Uploads land in `/mnt/user-data/uploads`. The skill itself has not run there yet. |
 | ChatGPT Enterprise | not yet | |
 
 ## Known limits
+
+- **The skill folder is read-only on claude.ai.** The script writes nothing
+  there. `SKILL.md` puts the request in `/tmp` and the ads in the downloadable
+  outputs folder.
+- **The probe's network result is not general.** The probe reached PyPI because
+  this organization's allowlist includes it. Other organizations may block it.
+  The skill does not use the network.
 
 - **A found logo must be uploaded by the seller.** Nothing documented shows that
   the assistant can save an image from the web into the claude.ai sandbox, and
