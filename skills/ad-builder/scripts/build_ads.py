@@ -106,7 +106,7 @@ def check_environment():
     for path in FONT_FILES.values():
         try:
             ImageFont.truetype(path, 12)
-        except OSError:
+        except Exception:  # OSError for a bad file, ImportError when Pillow lacks FreeType
             raise EnvironmentProblem(
                 "The ad builder could not load its font file "
                 f"({os.path.basename(path)}). The skill package may be incomplete. "
@@ -654,7 +654,7 @@ def verify_file(path, size, limit):
             raise SizeProblem(f"The {size['id']} file came out {check.size[0]}x{check.size[1]}. No ads were made.")
 
 
-def build_style(request, spec, logo):
+def build_style(request, spec, logo, logo_facts=None):
     colors = spec["colors"]
     if request["colors"]:
         background = parse_hex(request["colors"]["background"], "background")
@@ -672,7 +672,8 @@ def build_style(request, spec, logo):
     # The name stands in for a logo; keep it apart from an accent-colored headline.
     wordmark = text if headline == accent else (accent if contrast(accent, background) >= 3.0 else text)
     logo_tile = None
-    if logo is not None and contrast(logo_tone(logo), background) < 1.5:
+    # Only a transparent logo can vanish into the background. An opaque logo brings its own.
+    if logo is not None and logo_facts and logo_facts["has_transparency"] and contrast(logo_tone(logo), background) < 1.5:
         logo_tile = text_color_on(background, colors)
     return {
         "background": background,
@@ -709,7 +710,7 @@ def build(request, out_dir, spec=None):
     logo, logo_facts = (None, None)
     if request["logo"] is not None:
         logo, logo_facts = load_logo(request["logo"]["path"])
-    style = build_style(request, spec, logo)
+    style = build_style(request, spec, logo, logo_facts)
 
     plans = [(size, plan_size(size, request)) for size in spec["sizes"]]
 
@@ -745,7 +746,7 @@ def build(request, out_dir, spec=None):
         if logo is None:
             warnings_out.append("No logo was used. The advertiser name is shown in its place.")
 
-        provenance = {"advertiser": "supplied"}
+        provenance = {}
         for field, item in request["copy"].items():
             provenance[field] = {"source": item["source"], "detail": item["detail"]}
         provenance["logo"] = (

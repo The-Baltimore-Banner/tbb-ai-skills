@@ -68,8 +68,13 @@ If you write copy:
 
 - Write a headline, a short headline for the small sizes, one or two lines of
   body copy, and a call to action.
-- Keep each one within its budget in `reference/sizes.json`. Use the smallest
-  budget across the sizes that show that field.
+- Keep each one within its character budget in `reference/sizes.json`
+  (`budget` in each size):
+  - Headline: the smallest `budget.headline` among the sizes whose
+    `headline.short_headline` is not `"prefer"`. Those sizes use the short
+    headline instead.
+  - Short headline, body, and call to action: the smallest budget for that
+    field across all sizes.
 - Write plain, factual ad copy. Do not invent prices, discounts, awards, or
   claims. Use only facts from the seller, the client, the advertiser's own
   website, or Banner articles.
@@ -82,11 +87,14 @@ Banner's name, so a person must approve it.
 ## 3. Build the ads
 
 1. Write the request file in the format of `reference/request-format.md`. Set
-   `source` and `detail` for each item truthfully.
-2. Find the folder that holds this `SKILL.md`. Run the script from that folder:
+   `source` and `detail` for each item truthfully. Put the request file in a
+   work folder that you can write to, for example `/tmp`. Do not write any file
+   into the skill's own folder.
+2. Find the full path of the folder that holds this `SKILL.md`. Run the script
+   by its full path:
 
    ```
-   python scripts/build_ads.py <request file> --out <output folder>
+   python <skill folder>/scripts/build_ads.py <request file> --out <output folder>
    ```
 
    For the output folder, use the folder that your environment makes

@@ -44,6 +44,8 @@ except ImportError:
 
 report["font_files"] = len(glob.glob("/usr/share/fonts/**/*.[ot]tf", recursive=True))
 report["skill_folders"] = sorted(glob.glob("/mnt/skills/*/*"))[:20]
+report["skill_folders_writable"] = {d: os.access(d, os.W_OK) for d in report["skill_folders"]}
+report["tmp_writable"] = os.access("/tmp", os.W_OK)
 report["user_data"] = {d: sorted(os.listdir(d))[:20] for d in glob.glob("/mnt/user-data/*") if os.path.isdir(d)}
 
 try:

@@ -64,7 +64,7 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 
 ## Requirements
 
-- Python 3.8 or newer.
+- Python 3.9 or newer.
 - Pillow 8.2 or newer, with PNG and JPEG support. The script checks this and
   tells the seller in plain words if it is missing.
 - No network access and no credentials.
@@ -73,7 +73,8 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 
 | Platform | Date | Result |
 |---|---|---|
-| Local (Python 3.12, Pillow 13.0) | 2026-10-20 | Tests pass. |
+| Local (Python 3.12, Pillow 13.0.0) | 2026-10-20 | Tests pass. |
+| Local (Python 3.9, Pillow 8.2.0, the oldest supported) | 2026-10-20 | Tests pass. |
 | claude.ai | not yet | Run `claude/sandbox_probe.py` first. See `claude/PUBLISH.md`. |
 | ChatGPT Enterprise | not yet | |
 

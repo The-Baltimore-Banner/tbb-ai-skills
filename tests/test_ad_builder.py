@@ -100,8 +100,12 @@ def test_within_limit_boundary():
 
 def test_encoder_boundary_on_real_file(tmp_path):
     """At limit == the chosen candidate's real size it is kept; one byte less forces another candidate."""
-    image = Image.new("RGB", (300, 250), (255, 255, 255))
-    ImageDraw.Draw(image).text((10, 10), "boundary", fill=(0, 0, 0))
+    # A gradient, so that the encoder settings give different byte counts in every Pillow version.
+    image = Image.new("RGB", (300, 250))
+    draw = ImageDraw.Draw(image)
+    for x in range(300):
+        draw.line([x, 0, x, 249], fill=(x * 255 // 299, 90, 255 - x * 255 // 299))
+    draw.text((10, 10), "boundary", fill=(0, 0, 0))
     first, info = build_ads.encode_within_limit(image, str(tmp_path / "a"), 10**9, SPEC["encoding"])
     exact = info["bytes"]
     _, at_limit = build_ads.encode_within_limit(image, str(tmp_path / "b"), exact, SPEC["encoding"])
@@ -376,3 +380,15 @@ def test_photo_like_image_falls_back_to_jpeg_under_limit(tmp_path):
     assert path.endswith(".jpg")
     assert os.path.getsize(path) == info["bytes"] <= 50_000
     assert not os.path.exists(str(tmp_path / "photo.png"))
+
+
+def test_opaque_logo_with_thin_dark_text_gets_no_tile(tmp_path):
+    """The common upload: a JPG of thin black lettering on white, placed on a white ad."""
+    path = str(tmp_path / "thin.jpg")
+    image = Image.new("RGB", (600, 160), (255, 255, 255))
+    draw = ImageDraw.Draw(image)
+    for x in range(40, 560, 26):
+        draw.line([x, 40, x + 12, 120], fill=(0, 0, 0), width=2)
+    image.save(path, quality=92)
+    result = build_ads.build(request(path), str(tmp_path / "out"))
+    assert not any("tile" in w for w in result["warnings"])
