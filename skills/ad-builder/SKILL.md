@@ -46,6 +46,22 @@ items in one message.
 Brand colors are optional. If the seller does not give them, the script uses a
 white background and takes the accent color from the logo.
 
+### A photo (optional)
+
+The ads can show one photo, for example a product, a storefront, or an event.
+Tell the seller that they can upload one. Do not ask again if they say no.
+
+- Use only a photo that the seller uploads. Do not make a photo with AI, do not
+  draw one with code, and do not use a photo from the web. You cannot confirm
+  the right to use a web photo, and you cannot download it.
+- Give the uploaded file to the script as it is. Do not crop, resize, or edit
+  it yourself. The script crops it to fit each size.
+- If the main subject is not in the middle of the photo, ask which part to keep,
+  for example "the left side". Set `focus` from the answer. The default is the
+  center.
+- The smallest size (320x50) never shows the photo. The 728x90 drops it when
+  the text needs the room. Tell the seller this before you build.
+
 ### Article context from SharePoint
 
 If you have the Microsoft 365 connector, you can search SharePoint for Banner
@@ -75,6 +91,8 @@ If you write copy:
     headline instead.
   - Short headline, body, and call to action: the smallest budget for that
     field across all sizes.
+  - When there is a photo, use the `budget` inside `photo_layout` for each size
+    that has one. The text has less room beside the photo.
 - Write plain, factual ad copy. Do not invent prices, discounts, awards, or
   claims. Use only facts from the seller, the client, the advertiser's own
   website, or Banner articles.
@@ -108,10 +126,15 @@ The script exits with a code other than 0 and prints `"ok": false` and a
 
 - Copy that does not fit: the message names the size, the field, and a target
   length. Offer the seller a shorter version, get their yes, and build again.
-- A logo the script cannot use: tell the seller the reason from the message,
-  and ask for another file.
+- Copy that does not fit beside the photo: the message says "with the photo".
+  Offer shorter copy, or offer to make the ads without the photo. Get the
+  seller's yes.
+- A logo or photo the script cannot use: tell the seller the reason from the
+  message, and ask for another file.
 - A size that cannot get under the limit: ask for a simpler logo, for example
-  one with fewer colors or without a photo.
+  one with fewer colors or without a photo. If the ads have a photo, the
+  message says so. Ask for a photo with less fine detail, or offer to make the
+  ads without the photo.
 - The workspace cannot run the script: tell the seller that ads cannot be made
   in this chat right now, and that they should tell whoever set up the skill.
 
@@ -129,5 +152,7 @@ When the script prints `"ok": true`:
 3. Say where each input came from, from `provenance` in the output. For example:
    "You gave me the logo. I wrote the headline and the call to action. The body
    copy is from the client's brief."
+   If there is a photo, say that the seller supplied it, and say which sizes
+   show it, from `"photo"` in each file of the output.
 4. Pass on each item in `warnings` in plain words.
 5. Remind the seller to check the ads before they send them to the client.
