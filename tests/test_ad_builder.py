@@ -183,6 +183,15 @@ def test_long_headline_without_short_fails_in_plain_words(tmp_path):
     assert published(tmp_path / "out") == []
 
 
+@pytest.mark.parametrize("cta", ["Subscribe today", "Become a member", "Reserve a table", "Get tickets now"])
+@pytest.mark.parametrize("with_photo", [False, True])
+def test_common_15_character_calls_to_action_fit_every_size(tmp_path, cta, with_photo):
+    """The 728x90 and 320x50 buttons are wide enough for a common 15-character call to action."""
+    photo = photo_like(str(tmp_path / "photo.jpg")) if with_photo else None
+    result = build_ads.build(request(None, photo, cta=cta), str(tmp_path / "out"))
+    assert len(result["files"]) == 5
+
+
 def test_long_cta_fails(tmp_path):
     with pytest.raises(build_ads.FitProblem) as problem:
         build_ads.build(request(None, cta="Call us today for a free in-home estimate"), str(tmp_path / "out"))
