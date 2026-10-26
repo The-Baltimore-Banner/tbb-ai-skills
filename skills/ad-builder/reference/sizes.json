@@ -1,6 +1,6 @@
 {
   "_about": "The ad sizes, the byte limit, and the layout of each size. scripts/build_ads.py loads this file. Boxes are [x, y, width, height] in pixels. Font sizes are in pixels. A text field fits when it wraps into max_lines or fewer lines, inside its box, at a font size between min_px and max_px. short_headline: \"prefer\" uses the short headline when there is one; \"fallback\" uses it only when the headline does not fit; absent means the size never uses it. photo_layout: the layout used when the seller gives a photo. Its fields replace the fields of the same name; photo is the box that the photo fills. null means the size never shows a photo. drop_if_tight: true means the size uses its layout without the photo when the logo, headline, or button does not fit beside the photo; without it, that case fails.",
-  "spec_version": 2,
+  "spec_version": 3,
   "max_bytes": 50000,
   "max_bytes_note": "50 KB is read as 50,000 bytes until someone confirms whether 51,200 is allowed. The limit applies to the final file on disk.",
   "encoding": {
@@ -24,18 +24,18 @@
       "align": "left",
       "accent_bar": "left",
       "logo": [16, 12, 150, 66],
-      "headline": {"box": [186, 8, 392, 74], "max_lines": 2, "max_px": 28, "min_px": 15, "short_headline": "fallback"},
+      "headline": {"box": [186, 8, 372, 74], "max_lines": 2, "max_px": 28, "min_px": 15, "short_headline": "fallback"},
       "body": null,
-      "cta": {"box": [594, 23, 120, 44], "max_px": 18, "min_px": 12},
-      "budget": {"headline": 45, "short_headline": 30, "cta": 14},
+      "cta": {"box": [574, 23, 140, 44], "max_px": 18, "min_px": 12},
+      "budget": {"headline": 45, "short_headline": 30, "cta": 16},
       "photo_layout": {
         "drop_if_tight": true,
         "photo": [6, 0, 136, 90],
         "logo": [156, 12, 120, 66],
-        "headline": {"box": [292, 8, 286, 74], "max_lines": 2, "max_px": 26, "min_px": 14, "short_headline": "fallback"},
+        "headline": {"box": [292, 8, 266, 74], "max_lines": 2, "max_px": 26, "min_px": 14, "short_headline": "fallback"},
         "body": null,
-        "cta": {"box": [594, 23, 120, 44], "max_px": 18, "min_px": 12},
-        "budget": {"headline": 45, "short_headline": 30, "cta": 14}
+        "cta": {"box": [574, 23, 140, 44], "max_px": 18, "min_px": 12},
+        "budget": {"headline": 45, "short_headline": 30, "cta": 16}
       }
     },
     {
@@ -90,10 +90,10 @@
       "align": "left",
       "accent_bar": null,
       "logo": [6, 6, 66, 38],
-      "headline": {"box": [78, 3, 146, 44], "max_lines": 2, "max_px": 17, "min_px": 11, "short_headline": "prefer"},
+      "headline": {"box": [78, 3, 130, 44], "max_lines": 2, "max_px": 17, "min_px": 11, "short_headline": "prefer"},
       "body": null,
-      "cta": {"box": [230, 9, 84, 32], "max_px": 13, "min_px": 9},
-      "budget": {"headline": 28, "short_headline": 28, "cta": 12},
+      "cta": {"box": [214, 9, 100, 32], "max_px": 13, "min_px": 9},
+      "budget": {"headline": 28, "short_headline": 28, "cta": 15},
       "photo_layout": null
     },
     {
