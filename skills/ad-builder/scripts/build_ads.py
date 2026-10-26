@@ -6,7 +6,8 @@ Usage:
 
 The request format is in reference/request-format.md. The sizes, layouts, and the
 byte limit are in reference/sizes.json. This script makes every layout decision;
-the assistant only supplies content.
+the assistant only supplies content. An optional seller photo uses each size's
+photo_layout from sizes.json.
 
 The set is all or nothing. The images are built in a temporary folder and moved
 to OUTPUT_DIR only after all five pass their checks. On any problem, nothing is
@@ -40,7 +41,7 @@ try:
 except ImportError:  # reported in plain words by check_environment()
     PIL = None
 
-RENDERER_VERSION = "1.0.0"
+RENDERER_VERSION = "1.1.0"
 MIN_PILLOW = (8, 2)
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +54,18 @@ FONT_FILES = {
 
 MAX_LOGO_FILE_BYTES = 25_000_000
 MAX_LOGO_PIXELS = 40_000_000
+# The photo gets the same file checks as the logo, so it shares these limits.
+FOCUS_POINTS = {
+    "center": (0.5, 0.5),
+    "left": (0.0, 0.5),
+    "right": (1.0, 0.5),
+    "top": (0.5, 0.0),
+    "bottom": (0.5, 1.0),
+    "top-left": (0.0, 0.0),
+    "top-right": (1.0, 0.0),
+    "bottom-left": (0.0, 1.0),
+    "bottom-right": (1.0, 1.0),
+}
 MAX_TEXT_CHARS = 300
 LINE_SPACING = 1.18
 SOURCES = ("supplied", "found", "drafted")
@@ -190,7 +203,7 @@ def load_request(path):
 
 
 def normalize_request(raw):
-    _check_keys(raw, ("advertiser", "logo", "copy", "colors"), "top-level")
+    _check_keys(raw, ("advertiser", "logo", "photo", "copy", "colors"), "top-level")
     request = {"advertiser": _clean_text(raw.get("advertiser"), "advertiser name")}
 
     copy = raw.get("copy")
@@ -216,6 +229,24 @@ def normalize_request(raw):
             raise InputProblem("The logo needs a file path.")
         source, detail = _source(logo, "logo", ("supplied", "found"))
         request["logo"] = {"path": logo["path"], "source": source, "detail": detail}
+
+    photo = raw.get("photo")
+    if photo is None:
+        request["photo"] = None
+    else:
+        _check_keys(photo, ("path", "source", "detail", "focus"), "photo")
+        if not isinstance(photo.get("path"), str) or not photo["path"].strip():
+            raise InputProblem("The photo needs a file path.")
+        if photo.get("source") != "supplied":
+            raise InputProblem(
+                "The ad builder uses only a photo that the seller uploads. It does not use "
+                "photos found on the web or made by AI."
+            )
+        _, detail = _source(photo, "photo", ("supplied",))
+        focus = photo.get("focus", "center")
+        if focus not in FOCUS_POINTS:
+            raise InputProblem(f"The photo focus must be one of: {', '.join(FOCUS_POINTS)}.")
+        request["photo"] = {"path": photo["path"], "source": "supplied", "detail": detail, "focus": focus}
 
     colors = raw.get("colors")
     if colors is None:
@@ -298,22 +329,25 @@ def accent_from_logo(logo):
 # ---------------------------------------------------------------- logo
 
 
-def load_logo(path):
-    """Open, check, and trim the logo. Returns (RGBA image, facts about it)."""
+def open_image(path, label):
+    """Open and check an uploaded image (the logo or the photo).
+
+    Returns (RGBA image, facts about the file). Raises InputProblem in plain words.
+    """
     if not os.path.isfile(path):
-        raise InputProblem("I could not find the logo file. Upload it again.")
+        raise InputProblem(f"I could not find the {label} file. Upload it again.")
     size = os.path.getsize(path)
     if size > MAX_LOGO_FILE_BYTES:
-        raise InputProblem("The logo file is too large. Send a PNG or JPG under 25 MB.")
+        raise InputProblem(f"The {label} file is too large. Send a PNG or JPG under 25 MB.")
     with open(path, "rb") as handle:
         head = handle.read(512)
     sniff = head.lstrip().lower()
     if path.lower().endswith((".svg", ".svgz")) or sniff.startswith((b"<svg", b"<?xml", b"<!doctype svg")):
-        raise InputProblem("The logo is an SVG file, which the ad builder cannot read. Send it as a PNG or JPG.")
+        raise InputProblem(f"The {label} is an SVG file, which the ad builder cannot read. Send it as a PNG or JPG.")
     if head.startswith(b"%PDF"):
-        raise InputProblem("The logo is a PDF. Send it as a PNG or JPG.")
+        raise InputProblem(f"The {label} is a PDF. Send it as a PNG or JPG.")
     if head.startswith(b"%!PS") or path.lower().endswith((".ai", ".eps")):
-        raise InputProblem("The logo is an Illustrator or EPS file. Send it as a PNG or JPG.")
+        raise InputProblem(f"The {label} is an Illustrator or EPS file. Send it as a PNG or JPG.")
 
     Image.MAX_IMAGE_PIXELS = MAX_LOGO_PIXELS
     with open(path, "rb") as handle:
@@ -324,12 +358,12 @@ def load_logo(path):
             image = Image.open(path)
             image.load()
         except (Image.DecompressionBombError, Image.DecompressionBombWarning):
-            raise InputProblem("The logo image is far too large in pixels. Send a smaller PNG or JPG.")
+            raise InputProblem(f"The {label} image is far too large in pixels. Send a smaller PNG or JPG.")
         except Exception:
-            raise InputProblem("I could not open the logo file. It may be damaged, or in a format I cannot read. Send it as a PNG or JPG.")
+            raise InputProblem(f"I could not open the {label} file. It may be damaged, or in a format I cannot read. Send it as a PNG or JPG.")
     fmt = image.format or "unknown"
     if getattr(image, "n_frames", 1) > 1:
-        raise InputProblem("The logo is animated. Send a still PNG or JPG.")
+        raise InputProblem(f"The {label} is animated. Send a still PNG or JPG.")
     original_size = image.size
     try:
         image = ImageOps.exif_transpose(image)
@@ -340,6 +374,12 @@ def load_logo(path):
     if image.mode == "P" and "transparency" in image.info:
         image = image.convert("RGBA")
     image = image.convert("RGBA")
+    return image, {"format": fmt, "pixels": list(original_size), "sha256": digest}
+
+
+def load_logo(path):
+    """Open, check, and trim the logo. Returns (RGBA image, facts about it)."""
+    image, opened = open_image(path, "logo")
 
     alpha = image.getchannel("A")
     if alpha.getextrema()[1] < 16:
@@ -355,13 +395,45 @@ def load_logo(path):
             raise InputProblem("The logo file is one solid color. Send the real logo.")
     image = image.crop(bbox)
     facts = {
-        "format": fmt,
-        "pixels": list(original_size),
+        "format": opened["format"],
+        "pixels": opened["pixels"],
         "trimmed_pixels": list(image.size),
-        "sha256": digest,
+        "sha256": opened["sha256"],
         "has_transparency": alpha.getextrema()[0] < 250,
     }
     return image, facts
+
+
+# ---------------------------------------------------------------- photo
+
+
+def load_photo(path):
+    """Open and check the seller's photo. Returns (RGBA image, facts about it)."""
+    image, facts = open_image(path, "photo")
+    if image.getchannel("A").getextrema()[1] < 16:
+        raise InputProblem("The photo file is empty (fully transparent). Send another file.")
+    return image, facts
+
+
+def photo_layout(size):
+    """The size's layout with the photo area, or None when the size never shows a photo."""
+    layout = size.get("photo_layout")
+    if layout is None:
+        return None
+    merged = {k: v for k, v in size.items() if k != "photo_layout"}
+    merged.update(layout)
+    merged["with_photo"] = True
+    return merged
+
+
+def place_photo(canvas, photo, box, focus, scale_note):
+    """Crop the photo to fill the box without distortion, keeping the focus point in view."""
+    x, y, width, height = box
+    scale = max(width / photo.width, height / photo.height)
+    if scale > 1.0:
+        scale_note.append(scale)
+    fitted = ImageOps.fit(photo, (width, height), Image.LANCZOS, centering=FOCUS_POINTS[focus])
+    canvas.paste(fitted, (x, y), fitted)
 
 
 def logo_tone(logo):
@@ -474,6 +546,8 @@ def plan_size(size, request):
     """Decide the text and font sizes for one ad size. Raises FitProblem in plain words."""
     copy = request["copy"]
     name = f"{size['name']} ({size['id']})"
+    if size.get("with_photo"):
+        name += " with the photo"
     plan = {"dropped": [], "notes": []}
 
     headline_spec = size["headline"]
@@ -526,7 +600,43 @@ def plan_size(size, request):
     text_width = get_font("bold", fit["px"]).getlength(fit["lines"][0])
     button_width = min(width, max(round(text_width) + 2 * pad, round(height * 2.4)))
     plan["cta"] = {"box": [x + (width - button_width) // 2, y, button_width, height], **fit}
+
+    if request["logo"] is None:
+        fit = fit_text(request["advertiser"], size["logo"], 2, min(48, size["logo"][3]), 9, "bold")
+        if fit is None:
+            raise FitProblem(
+                f"The advertiser name is too long to use in place of a logo in the {name} ad. Upload the logo."
+            )
+        plan["wordmark"] = fit
     return plan
+
+
+def plan_with_photo(size, request):
+    """Plan one size, with the photo when the request has one and the size has room.
+
+    Returns (layout, plan). plan["photo"] is "shown", "no room" or "tight", or is absent
+    when the request has no photo. A size marked drop_if_tight falls back to its layout
+    without the photo when the copy does not fit beside the photo.
+    """
+    if request.get("photo") is None:
+        return size, plan_size(size, request)
+    layout = photo_layout(size)
+    if layout is None:
+        plan = plan_size(size, request)
+        plan["dropped"].append("photo")
+        plan["photo"] = "no room"
+        return size, plan
+    try:
+        plan = plan_size(layout, request)
+    except FitProblem:
+        if not layout.get("drop_if_tight"):
+            raise
+        plan = plan_size(size, request)
+        plan["dropped"].append("photo")
+        plan["photo"] = "tight"
+        return size, plan
+    plan["photo"] = "shown"
+    return layout, plan
 
 
 def place_logo(canvas, logo, box, tile, scale_note):
@@ -551,10 +661,13 @@ def place_logo(canvas, logo, box, tile, scale_note):
     canvas.paste(resized, (px, py), resized)
 
 
-def render_size(size, plan, request, style, logo):
+def render_size(size, plan, request, style, logo, photo=None):
     background, accent = style["background"], style["accent"]
     canvas = Image.new("RGB", (size["width"], size["height"]), background)
     draw = ImageDraw.Draw(canvas)
+
+    if plan.get("photo") == "shown":
+        place_photo(canvas, photo, size["photo"], request["photo"]["focus"], style["photo_upscales"])
 
     bar = size.get("accent_bar")
     if bar == "left":
@@ -565,13 +678,7 @@ def render_size(size, plan, request, style, logo):
     if logo is not None:
         place_logo(canvas, logo, size["logo"], style["logo_tile"], style["upscales"])
     else:
-        fit = fit_text(request["advertiser"], size["logo"], 2, min(48, size["logo"][3]), 9, "bold")
-        if fit is None:
-            raise FitProblem(
-                f"The advertiser name is too long to use in place of a logo in the {size['name']} "
-                f"({size['id']}) ad. Upload the logo."
-            )
-        draw_text_block(draw, fit, size["logo"], "center", style["wordmark"])
+        draw_text_block(draw, plan["wordmark"], size["logo"], "center", style["wordmark"])
 
     headline = plan["headline"]
     draw_text_block(draw, headline, headline["box"], size["align"], style["headline"])
@@ -609,7 +716,7 @@ def _error(original, data):
     return sum(rms) / len(rms)
 
 
-def encode_within_limit(image, base_path, limit, encoding):
+def encode_within_limit(image, base_path, limit, encoding, hint=None):
     """Save the candidate closest to the original among those at or under limit bytes.
 
     Every PNG and JPEG setting in the spec is tried. A flat design usually wins as a
@@ -631,8 +738,9 @@ def encode_within_limit(image, base_path, limit, encoding):
     if best is None:
         raise SizeProblem(
             f"I could not get the {os.path.basename(base_path)} ad under {limit:,} bytes without "
-            "ruining how it looks. A simpler logo (fewer colors, no photo) usually fixes this. "
-            "No ads were made.\nTried: " + "; ".join(tried)
+            "ruining how it looks. "
+            + (hint or "A simpler logo (fewer colors, no photo) usually fixes this. ")
+            + "No ads were made.\nTried: " + "; ".join(tried)
         )
     error, _, settings, ext, data = best
     path = base_path + ext
@@ -685,6 +793,7 @@ def build_style(request, spec, logo, logo_facts=None):
         "border": parse_hex(colors["border"], "border") if luminance(background) > 0.8 else None,
         "logo_tile": logo_tile,
         "upscales": [],
+        "photo_upscales": [],
         "source": source,
         "detail": detail,
     }
@@ -710,9 +819,12 @@ def build(request, out_dir, spec=None):
     logo, logo_facts = (None, None)
     if request["logo"] is not None:
         logo, logo_facts = load_logo(request["logo"]["path"])
+    photo, photo_facts = (None, None)
+    if request.get("photo") is not None:
+        photo, photo_facts = load_photo(request["photo"]["path"])
     style = build_style(request, spec, logo, logo_facts)
 
-    plans = [(size, plan_size(size, request)) for size in spec["sizes"]]
+    plans = [plan_with_photo(size, request) for size in spec["sizes"]]
 
     os.makedirs(out_dir, exist_ok=True)
     slug = slugify(request["advertiser"])
@@ -725,10 +837,13 @@ def build(request, out_dir, spec=None):
     try:
         files = []
         for size, plan in plans:
-            image = render_size(size, plan, request, style, logo)
-            path, encoded = encode_within_limit(image, os.path.join(work, f"{slug}-{size['id']}"), limit, spec["encoding"])
+            image = render_size(size, plan, request, style, logo, photo)
+            hint = None
+            if plan.get("photo") == "shown":
+                hint = "A photo with less fine detail usually fixes this, or the ads can be made without the photo. "
+            path, encoded = encode_within_limit(image, os.path.join(work, f"{slug}-{size['id']}"), limit, spec["encoding"], hint)
             verify_file(path, size, limit)
-            files.append({
+            entry = {
                 "size": size["id"],
                 "name": size["name"],
                 "file": os.path.basename(path),
@@ -736,7 +851,10 @@ def build(request, out_dir, spec=None):
                 "headline_used": plan["headline"]["variant"],
                 "font_px": {k: plan[k]["px"] for k in ("headline", "body", "cta") if k in plan},
                 "dropped": plan["dropped"],
-            })
+            }
+            if "photo" in plan:
+                entry["photo"] = plan["photo"]
+            files.append(entry)
 
         warnings_out = []
         if style["upscales"]:
@@ -745,6 +863,15 @@ def build(request, out_dir, spec=None):
             warnings_out.append("The logo is close to the background color, so it was placed on a contrasting tile.")
         if logo is None:
             warnings_out.append("No logo was used. The advertiser name is shown in its place.")
+        if style["photo_upscales"]:
+            warnings_out.append("The photo file is small, so it was enlarged and may look soft. A larger photo file would look sharper.")
+        for item in files:
+            if item.get("photo") == "no room":
+                warnings_out.append(f"The {item['name']} ({item['size']}) ad has no photo. The size is too small for one.")
+            elif item.get("photo") == "tight":
+                warnings_out.append(
+                    f"The {item['name']} ({item['size']}) ad has no photo. The logo, headline, and button needed the room."
+                )
 
         provenance = {}
         for field, item in request["copy"].items():
@@ -754,6 +881,8 @@ def build(request, out_dir, spec=None):
             if request["logo"] else {"source": "none", "detail": "advertiser name shown in place of a logo"}
         )
         provenance["colors"] = {"source": style["source"], "detail": style["detail"]}
+        if request.get("photo") is not None:
+            provenance["photo"] = {"source": "supplied", "detail": request["photo"]["detail"] or "uploaded by the seller"}
 
         zip_name = f"{os.path.basename(final)}.zip"
         with zipfile.ZipFile(os.path.join(work, zip_name), "w", zipfile.ZIP_STORED) as archive:
@@ -772,6 +901,7 @@ def build(request, out_dir, spec=None):
             "copy": {k: v["text"] for k, v in request["copy"].items()},
             "colors": {"background": to_hex(style["background"]), "accent": to_hex(style["accent"])},
             "logo": logo_facts,
+            "photo": {**photo_facts, "focus": request["photo"]["focus"]} if photo_facts else None,
             "provenance": provenance,
             "files": files,
             "zip": zip_name,
@@ -790,7 +920,10 @@ def build(request, out_dir, spec=None):
         "ok": True,
         "folder": final,
         "zip": os.path.join(final, zip_name),
-        "files": [{"size": f["size"], "path": os.path.join(final, f["file"]), "bytes": f["bytes"]} for f in files],
+        "files": [
+            {"size": f["size"], "path": os.path.join(final, f["file"]), "bytes": f["bytes"], **({"photo": f["photo"]} if "photo" in f else {})}
+            for f in files
+        ],
         "max_bytes": limit,
         "provenance": provenance,
         "warnings": warnings_out,
