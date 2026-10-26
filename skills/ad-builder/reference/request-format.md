@@ -111,8 +111,9 @@ An uploaded font:
 The script picks the faces itself:
 
 - It skips italic faces, and files in a zip that are not TTF or OTF.
-- If the files hold more than one family, it uses the family with a normal width
-  and the most faces.
+- If the files hold more than one family, it prefers a family with a normal
+  width, then one with both a regular and a bold face, then the shortest name
+  (so "Roboto" before "Roboto Condensed"), then the most faces.
 - Regular is the face nearest the normal weight (400). Bold is the face nearest
   the bold weight (700). If there is no bold face, all the text uses the regular
   face, and the output has a warning.

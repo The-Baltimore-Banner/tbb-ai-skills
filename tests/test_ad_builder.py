@@ -189,10 +189,11 @@ def test_long_headline_without_short_fails_in_plain_words(tmp_path):
 
 @pytest.mark.parametrize("cta", ["Subscribe today", "Become a member", "Reserve a table", "Get tickets now"])
 @pytest.mark.parametrize("with_photo", [False, True])
-def test_common_15_character_calls_to_action_fit_every_size(tmp_path, cta, with_photo):
-    """The 728x90 and 320x50 buttons are wide enough for a common 15-character call to action."""
+@pytest.mark.parametrize("style", sorted(build_ads.FONT_STYLES))
+def test_common_15_character_calls_to_action_fit_every_size(tmp_path, cta, with_photo, style):
+    """The 728x90 and 320x50 buttons are wide enough for a common 15-character call to action, in every style."""
     photo = photo_like(str(tmp_path / "photo.jpg")) if with_photo else None
-    result = build_ads.build(request(None, photo, cta=cta), str(tmp_path / "out"))
+    result = build_ads.build(request(None, photo, font={"style": style}, cta=cta), str(tmp_path / "out"))
     assert len(result["files"]) == 5
 
 
@@ -523,15 +524,16 @@ def test_no_photo_build_reports_no_photo(tmp_path):
     assert manifest["photo"] is None
 
 
-def test_photo_with_copy_at_the_drafting_budgets(tmp_path):
-    """Copy drafted to the smallest budgets in sizes.json fits beside the photo in every size."""
+@pytest.mark.parametrize("style", sorted(build_ads.FONT_STYLES))
+def test_photo_with_copy_at_the_drafting_budgets(tmp_path, style):
+    """Copy drafted to the smallest budgets in sizes.json fits beside the photo in every size and style."""
     headline = "Fast, friendly plumbing help across Baltimore"
     short = "Need a plumber in Baltimore?"
     body = "Repairs, installs, and 24/7 emergency service from licensed local plumbing pros."
     cta = "Book a visit"
     assert (len(headline), len(short), len(body), len(cta)) == (45, 28, 80, 12)
     photo = photo_like(str(tmp_path / "photo.jpg"))
-    req = request(None, photo, headline=headline, short_headline=short, body=body, cta=cta)
+    req = request(None, photo, font={"style": style}, headline=headline, short_headline=short, body=body, cta=cta)
     result = build_ads.build(req, str(tmp_path / "out"))
     assert {f["size"] for f in result["files"] if f["photo"] == "shown"} == PHOTO_SIZES
 
@@ -926,6 +928,12 @@ def _face(file, family="Brand", weight=400, width=5, italic=False, variable=Fals
         ([_face("cr", family="Brand Cond", width=3), _face("cb", family="Brand Cond", width=3, weight=700),
           _face("nr", width=5)], "nr", "nr"),
         ([_face("a1", family="A"), _face("b1", family="B"), _face("b2", family="B", weight=700)], "b1", "b2"),
+        # A condensed family can declare a normal width. The shorter name wins a tie.
+        ([_face("cr", family="Brand Condensed"), _face("cb", family="Brand Condensed", weight=700),
+          _face("cl", family="Brand Condensed", weight=300), _face("r", family="Brand"), _face("b", family="Brand", weight=700)], "r", "b"),
+        # A complete family wins over a longer list of light weights.
+        ([_face("t", family="Brand", weight=100), _face("l", family="Brand", weight=300), _face("x", family="Brand", weight=200),
+          _face("r", family="Brand Text"), _face("b", family="Brand Text", weight=700)], "r", "b"),
     ],
 )
 def test_choose_faces(monkeypatch, faces, regular, bold):
@@ -1096,3 +1104,10 @@ def test_cli_woff_exit_code_and_message(tmp_path):
     assert proc.returncode == 2
     assert json.loads(proc.stdout)["kind"] == "input"
     assert "web font" in proc.stderr
+
+
+def test_italic_only_font_warns(tmp_path, monkeypatch):
+    real = build_ads.font_facts
+    monkeypatch.setattr(build_ads, "font_facts", lambda data: {**real(data), "italic": True})
+    result = build_ads.build(request(font=upload(tmp_path, "ZillaSlab-Regular.ttf")), str(tmp_path / "out"))
+    assert any("only italic faces" in w for w in result["warnings"])

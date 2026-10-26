@@ -653,10 +653,12 @@ def _loads(data):
 def choose_faces(files):
     """Pick the regular and bold faces from uploaded font files.
 
-    Italic faces are skipped. The family with the normal width and the most faces
-    wins. Regular is the face nearest weight 400. Bold is the face nearest weight 700
-    among faces of weight 600 or more; when there is none, the regular face does both.
-    A static face wins over a variable one of the same weight.
+    Italic faces are skipped. Among the families, the order is: normal width, then
+    a family with both a regular and a bold face, then the shortest name ("Roboto"
+    before "Roboto Condensed", which can also declare a normal width), then the most
+    faces. Regular is the face nearest weight 400. Bold is the face nearest weight
+    700 among faces of weight 600 or more; when there is none, the regular face does
+    both. A static face wins over a variable one of the same weight.
     """
     faces = []
     for name, data in files:
@@ -672,7 +674,12 @@ def choose_faces(files):
     groups = {}
     for face in upright:
         groups.setdefault((face["family"], face["width"]), []).append(face)
-    (family, width), group = min(groups.items(), key=lambda kv: (abs(kv[0][1] - 5), -len(kv[1]), kv[0][0]))
+    def rank(item):
+        (family, width), group = item
+        complete = any(f["weight"] < 600 for f in group) and any(f["weight"] >= 600 for f in group)
+        return (abs(width - 5), not complete, len(family), -len(group), family)
+
+    (family, width), group = min(groups.items(), key=rank)
     regular = min(group, key=lambda f: (abs(f["weight"] - 400), f["variable"], f["file"]))
     bolds = [f for f in group if f["weight"] >= 600 and f is not regular]
     bold = min(bolds, key=lambda f: (abs(f["weight"] - 700), f["variable"], f["file"])) if bolds else regular
@@ -716,6 +723,8 @@ def resolve_fonts(request):
             f"The uploaded {family} font has one weight, so all text in the ads uses it. "
             "The headline and the button are not bold."
         )
+    if regular["italic"]:
+        warnings_out.append(f"The uploaded {family} font has only italic faces, so all text in the ads is italic.")
     if regular["variable"]:
         warnings_out.append(f"The uploaded {family} font is a variable font. The ads use its default weight.")
     picked = {}
