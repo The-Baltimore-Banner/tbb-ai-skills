@@ -71,7 +71,7 @@ def photo_like(path, size=(400, 300), seed=5):
     return path
 
 
-def request(logo_path=None, photo=None, font=None, **copy_overrides):
+def request(logo_path=None, photo=None, font=None, colors=None, **copy_overrides):
     copy = {
         "headline": {"text": "Fast, friendly plumbing help across Baltimore", "source": "drafted"},
         "short_headline": {"text": "Need a plumber today?", "source": "drafted"},
@@ -91,6 +91,8 @@ def request(logo_path=None, photo=None, font=None, **copy_overrides):
         raw["photo"] = photo
     if font is not None:
         raw["font"] = font
+    if colors is not None:
+        raw["colors"] = {"background": colors[0], "accent": colors[1], "source": "supplied", "detail": "test"}
     return build_ads.normalize_request(raw)
 
 
@@ -263,7 +265,7 @@ def test_text_contrast_meets_minimum_for_any_background():
 
 
 def test_accent_from_logo_is_the_red(tmp_path):
-    image, _ = build_ads.load_logo(flat_logo(str(tmp_path / "l.png")))
+    image, _, _ = build_ads.load_logo(flat_logo(str(tmp_path / "l.png")))
     r, g, b = build_ads.accent_from_logo(image)
     assert r > 150 and g < 80 and b < 80
 
@@ -428,6 +430,140 @@ def test_opaque_logo_with_thin_dark_text_gets_no_tile(tmp_path):
     result = build_ads.build(request(path), str(tmp_path / "out"))
     assert not any("tile" in w for w in result["warnings"])
 
+
+# ---------------------------------------------------------------- logo backdrop
+
+NAVY, ORANGE = (27, 42, 65), (255, 92, 33)
+
+
+def badge_logo(path, backdrop, mark, size=(400, 400), box=(100, 120, 300, 280)):
+    """A mark on a solid backdrop, like a square logomark. The mark fills its own box."""
+    image = Image.new("RGB", size, backdrop)
+    ImageDraw.Draw(image).rectangle(box, fill=mark)
+    image.save(path)
+    return path
+
+
+def away_from(image, color, tolerance=40):
+    """Mask of the pixels whose largest channel difference from color is over the tolerance."""
+    r, g, b = ImageChops.difference(image, Image.new("RGB", image.size, color)).split()
+    return ImageChops.lighter(ImageChops.lighter(r, g), b).point(lambda v: 255 if v > tolerance else 0)
+
+
+def logo_ring(path, size_id, ad_background, backdrop):
+    """Share of the pixels just inside the drawn logo's edge that are the logo backdrop color.
+
+    A logo with a margin of its backdrop scores near 1. A logo trimmed to its mark
+    scores near 0, because the mark itself reaches the edge.
+    """
+    size = next(s for s in SPEC["sizes"] if s["id"] == size_id)
+    x, y, w, h = size["logo"]
+    with Image.open(path) as image:
+        region = image.convert("RGB").crop((x, y, x + w, y + h))
+    left, top, right, bottom = away_from(region, ad_background).getbbox()
+    badge = region.crop((left + 1, top + 1, right - 1, bottom - 1))
+    band = max(1, round(0.05 * min(badge.size)))
+    mask = away_from(badge, backdrop)
+    strips = [(0, 0, badge.width, band), (0, badge.height - band, badge.width, badge.height),
+              (0, 0, band, badge.height), (badge.width - band, 0, badge.width, badge.height)]
+    total = off = 0
+    for strip in strips:
+        histogram = mask.crop(strip).histogram()
+        total += sum(histogram)
+        off += histogram[255]
+    assert mask.histogram()[255] > 0, "the mark is not drawn"
+    return 1 - off / total
+
+
+@pytest.mark.parametrize(
+    "backdrop,mark,colors",
+    [
+        ((15, 15, 15), (200, 30, 40), None),                     # dark square logo on the default white ad
+        ((255, 255, 255), (200, 30, 40), ("#1B2A41", "#F2A900")),  # white-backed logo on a dark ad
+        ((255, 255, 255), (20, 20, 20), ("#FF5C21", "#1B2A41")),   # white-backed logo on a colored ad
+    ],
+    ids=["dark-on-white", "white-on-navy", "white-on-orange"],
+)
+def test_logo_on_a_different_backdrop_keeps_a_margin_in_all_five_sizes(tmp_path, backdrop, mark, colors):
+    logo = badge_logo(str(tmp_path / "badge.png"), backdrop, mark)
+    result = build_ads.build(request(logo, colors=colors), str(tmp_path / "out"))
+    ad_background = build_ads.parse_hex(colors[0], "bg") if colors else (255, 255, 255)
+    assert {f["size"] for f in result["files"]} == set(EXPECTED_SIZES)
+    for item in result["files"]:
+        assert item["bytes"] <= 50_000
+        assert logo_ring(item["path"], item["size"], ad_background, backdrop) > 0.95, item["size"]
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["backdrop"] == build_ads.to_hex(backdrop) and manifest["logo"]["framed"] is True
+    assert any("border of the logo's background color" in w for w in result["warnings"])
+
+
+def test_margin_check_fails_without_a_margin(tmp_path, monkeypatch):
+    """Control: with no margin, the same check sees the mark at the edge, so it can fail."""
+    monkeypatch.setattr(build_ads, "LOGO_MARGIN", 0)
+    logo = badge_logo(str(tmp_path / "badge.png"), (15, 15, 15), (200, 30, 40))
+    result = build_ads.build(request(logo), str(tmp_path / "out"))
+    for item in result["files"]:
+        assert logo_ring(item["path"], item["size"], (255, 255, 255), (15, 15, 15)) < 0.5, item["size"]
+
+
+def test_logo_on_the_ad_background_is_trimmed_to_the_mark(tmp_path):
+    """A white-backed logo on the default white ad trims as before: no frame, no warning."""
+    logo = badge_logo(str(tmp_path / "badge.png"), (255, 255, 255), (200, 30, 40))
+    result = build_ads.build(request(logo), str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["backdrop"] == "#FFFFFF" and manifest["logo"]["framed"] is False
+    assert manifest["logo"]["trimmed_pixels"] == [201, 161]
+    assert not any("border" in w for w in result["warnings"])
+
+
+@pytest.mark.parametrize("gray,framed", [(232, False), (230, True)], ids=["within-tolerance", "past-tolerance"])
+def test_near_white_backdrop_uses_the_tolerance(tmp_path, gray, framed):
+    """An off-white backdrop up to 24 levels from the ad counts as the same color."""
+    logo = badge_logo(str(tmp_path / "badge.png"), (gray,) * 3, (20, 20, 20))
+    result = build_ads.build(request(logo), str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["framed"] is framed
+
+
+def test_frame_is_filled_past_the_edge_of_a_tightly_cropped_file(tmp_path):
+    """A file cropped close to the mark still gets the full margin, in the backdrop color."""
+    path = badge_logo(str(tmp_path / "tight.png"), (255, 255, 255), (20, 20, 20), size=(210, 170), box=(5, 5, 204, 164))
+    trimmed, facts, framed = build_ads.load_logo(path)
+    pad = round(build_ads.LOGO_MARGIN * max(trimmed.size))
+    assert framed.size == (trimmed.width + 2 * pad, trimmed.height + 2 * pad)
+    for corner in ((0, 0), (framed.width - 1, framed.height - 1)):
+        assert framed.getpixel(corner) == (255, 255, 255, 255)
+    assert framed.crop((pad, pad, pad + trimmed.width, pad + trimmed.height)).tobytes() == trimmed.tobytes()
+
+
+def test_transparent_and_photo_like_logos_get_no_frame(tmp_path):
+    """Only an opaque logo whose four corners agree has a backdrop to keep."""
+    _, clear_facts, clear_framed = build_ads.load_logo(flat_logo(str(tmp_path / "clear.png")))
+    assert clear_facts["backdrop"] is None and clear_framed is None
+    _, noise_facts, noise_framed = build_ads.load_logo(noise_logo(str(tmp_path / "noise.png"), size=(300, 200)))
+    assert noise_facts["backdrop"] is None and noise_framed is None
+    result = build_ads.build(request(flat_logo(str(tmp_path / "clear2.png")), colors=("#1B2A41", "#F2A900")), str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["framed"] is False
+
+
+def test_accent_comes_from_the_mark_not_the_frame(tmp_path):
+    """The default accent is sampled before the frame is added.
+
+    The mark is a red ring around blue: 22,044 red pixels to 17,956 blue. The frame
+    would add 27,600 more blue, enough to make blue the accent.
+    """
+    path = str(tmp_path / "ring.png")
+    image = Image.new("RGB", (400, 400), (30, 90, 200))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((100, 100, 299, 299), fill=(200, 30, 40))
+    draw.rectangle((133, 133, 266, 266), fill=(30, 90, 200))
+    image.save(path)
+    result = build_ads.build(request(path), str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["framed"] is True
+    r, g, b = build_ads.parse_hex(manifest["colors"]["accent"], "accent")
+    assert r > 150 and b < 100
 
 # ---------------------------------------------------------------- photo
 
