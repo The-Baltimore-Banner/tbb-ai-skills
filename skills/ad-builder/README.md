@@ -12,13 +12,17 @@ Jira: Story BBA1-4629, under the AI Tooling for Sales epic (BBA1-4428).
 - ChatGPT Enterprise version: BBA1-4631
 - Font choice (built-in styles and uploaded fonts): BBA1-4637
 - Optional seller-uploaded photo: BBA1-4638
+- Logo border when the logo background differs from the ad: BBA1-4713
 
 ## Inputs
 
 - **Advertiser logo:** the seller uploads it. The skill can find the logo on the
   advertiser's website and tell the seller where it is, but the seller must
   upload the file (see "Known limits"). With no logo, the ads show the
-  advertiser's name in its place.
+  advertiser's name in its place. If the logo sits on a solid color that is
+  different from the ad background, for example a white mark on a black square,
+  the ads show the logo with a border of that color. The script does not remove
+  or change a logo's background.
 - **Ad copy:** the seller supplies it, the client supplies it, or the skill
   drafts it. The seller approves drafted copy before the skill builds the ads.
 - **Article context:** an indexed set of articles in SharePoint, through the

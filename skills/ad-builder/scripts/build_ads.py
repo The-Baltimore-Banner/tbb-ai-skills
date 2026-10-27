@@ -43,7 +43,7 @@ try:
 except ImportError:  # reported in plain words by check_environment()
     PIL = None
 
-RENDERER_VERSION = "1.2.0"
+RENDERER_VERSION = "1.3.0"
 MIN_PILLOW = (8, 2)
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -75,6 +75,12 @@ SFNT_MAGIC = (b"\x00\x01\x00\x00", b"true", b"OTTO")
 MAX_LOGO_FILE_BYTES = 25_000_000
 MAX_LOGO_PIXELS = 40_000_000
 # The photo gets the same file checks as the logo, so it shares these limits.
+
+# Two colors this close (per channel, 0-255) count as the same backdrop.
+BACKDROP_TOLERANCE = 24
+# A logo framed by its own backdrop keeps this share of the mark's longer side on each edge.
+LOGO_MARGIN = 0.15
+
 FOCUS_POINTS = {
     "center": (0.5, 0.5),
     "left": (0.0, 0.5),
@@ -429,21 +435,39 @@ def open_image(path, label):
 
 
 def load_logo(path):
-    """Open, check, and trim the logo. Returns (RGBA image, facts about it)."""
+    """Open, check, and trim the logo.
+
+    Returns (RGBA image trimmed to the mark, facts about it, framed). An opaque logo
+    whose four corners share one color sits on a solid backdrop; framed is then the
+    mark with a margin of that backdrop, for an ad whose background is different.
+    Otherwise framed is None.
+    """
     image, opened = open_image(path, "logo")
 
     alpha = image.getchannel("A")
     if alpha.getextrema()[1] < 16:
         raise InputProblem("The logo file is empty (fully transparent). Send another file.")
+    backdrop = None
     if alpha.getextrema()[0] < 250:
         bbox = alpha.point(lambda a: 255 if a >= 16 else 0).getbbox()
     else:
         rgb = image.convert("RGB")
         corner = Image.new("RGB", rgb.size, rgb.getpixel((0, 0)))
         diff = ImageChops.difference(rgb, corner).convert("L")
-        bbox = diff.point(lambda v: 255 if v > 24 else 0).getbbox()
+        bbox = diff.point(lambda v: 255 if v > BACKDROP_TOLERANCE else 0).getbbox()
         if bbox is None:
             raise InputProblem("The logo file is one solid color. Send the real logo.")
+        corners = [rgb.getpixel(xy) for xy in ((0, 0), (rgb.width - 1, 0), (0, rgb.height - 1), (rgb.width - 1, rgb.height - 1))]
+        if all(same_color(c, corners[0]) for c in corners):
+            backdrop = corners[0]
+    framed = None
+    if backdrop is not None:
+        left, top, right, bottom = bbox
+        pad = round(LOGO_MARGIN * max(right - left, bottom - top))
+        framed = Image.new("RGBA", (right - left + 2 * pad, bottom - top + 2 * pad), backdrop + (255,))
+        # Keep the file's own backdrop pixels; fill only what lies outside the file.
+        box = (max(0, left - pad), max(0, top - pad), min(image.width, right + pad), min(image.height, bottom + pad))
+        framed.paste(image.crop(box), (box[0] - (left - pad), box[1] - (top - pad)))
     image = image.crop(bbox)
     facts = {
         "format": opened["format"],
@@ -451,8 +475,15 @@ def load_logo(path):
         "trimmed_pixels": list(image.size),
         "sha256": opened["sha256"],
         "has_transparency": alpha.getextrema()[0] < 250,
+        "backdrop": to_hex(backdrop) if backdrop is not None else None,
+        "framed": False,
     }
-    return image, facts
+    return image, facts, framed
+
+
+def same_color(a, b):
+    """True when no channel differs by more than the backdrop tolerance."""
+    return max(abs(x - y) for x, y in zip(a, b)) <= BACKDROP_TOLERANCE
 
 
 # ---------------------------------------------------------------- photo
@@ -1154,13 +1185,19 @@ def build(request, out_dir, spec=None):
     use_fonts(fonts)
     check_glyphs(request, fonts["facts"])
 
-    logo, logo_facts = (None, None)
+    logo, logo_facts, framed = (None, None, None)
     if request["logo"] is not None:
-        logo, logo_facts = load_logo(request["logo"]["path"])
+        logo, logo_facts, framed = load_logo(request["logo"]["path"])
     photo, photo_facts = (None, None)
     if request.get("photo") is not None:
         photo, photo_facts = load_photo(request["photo"]["path"])
+    # The accent comes from the trimmed mark, before any frame is added.
     style = build_style(request, spec, logo, logo_facts)
+    # A logo on a backdrop that differs from the ad keeps a margin of that backdrop,
+    # so it reads as a badge and is not cut close to the mark.
+    if framed is not None and not same_color(parse_hex(logo_facts["backdrop"], "backdrop"), style["background"]):
+        logo = framed
+        logo_facts["framed"] = True
 
     plans = [plan_with_photo(size, request) for size in spec["sizes"]]
 
@@ -1199,6 +1236,11 @@ def build(request, out_dir, spec=None):
             warnings_out.append("The logo file is small, so it was enlarged and may look soft. A larger logo file would look sharper.")
         if style["logo_tile"] is not None:
             warnings_out.append("The logo is close to the background color, so it was placed on a contrasting tile.")
+        if logo_facts and logo_facts["framed"]:
+            warnings_out.append(
+                "The logo has its own background color, which is different from the ad background. "
+                "The ads show a border of the logo's background color around the logo."
+            )
         if logo is None:
             warnings_out.append("No logo was used. The advertiser name is shown in its place.")
         warnings_out.extend(fonts["warnings"])
