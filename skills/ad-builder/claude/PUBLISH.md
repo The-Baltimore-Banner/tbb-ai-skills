@@ -84,3 +84,4 @@ Add one row for each publish.
 
 | Date | Who | Commit | Where (org-wide or one account) | Check result |
 |---|---|---|---|---|
+| 2026-10-21 | Peter Rasmussen | `68d9a33` (v1; the skill files are unchanged through `481371e`) | To confirm | The operator ran requests in claude.ai and checked the 975x250 newsletter ad by eye. Byte sizes of the downloaded files not recorded. |

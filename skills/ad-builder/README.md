@@ -1,7 +1,7 @@
 # Ad Builder
 
-Status: the Claude version is built and tested locally, but not yet published
-or run on claude.ai. The ChatGPT version is not started.
+Status: the Claude version is published on claude.ai as v1 (2026-10-21). The
+ChatGPT version is not started.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -10,6 +10,8 @@ Jira: Story BBA1-4629, under the AI Tooling for Sales epic (BBA1-4428).
 
 - Claude version: BBA1-4630
 - ChatGPT Enterprise version: BBA1-4631
+- Font choice (built-in styles and uploaded fonts): BBA1-4637
+- Optional seller-uploaded photo: BBA1-4638
 
 ## Inputs
 
@@ -91,7 +93,8 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 | Local (Python 3.11, Pillow 13.0.0) | 2026-10-20 | Tests pass. |
 | Local (Python 3.9, Pillow 8.2.0, the oldest supported) | 2026-10-20 | Tests pass. |
 | Local (Python 3.12.3, Pillow 12.1.1, the claude.ai sandbox versions) | 2026-10-20 | Tests pass. |
-| claude.ai sandbox probe | 2026-10-20 | Python 3.12.3, Pillow 12.1.1, PNG/JPEG/WebP saving, FreeType. Skill folders under `/mnt/skills` are read-only; `/tmp` and `/mnt/user-data/outputs` are writable. Uploads land in `/mnt/user-data/uploads`. The skill itself has not run there yet. |
+| claude.ai sandbox probe | 2026-10-20 | Python 3.12.3, Pillow 12.1.1, PNG/JPEG/WebP saving, FreeType. Skill folders under `/mnt/skills` are read-only; `/tmp` and `/mnt/user-data/outputs` are writable. Uploads land in `/mnt/user-data/uploads`. |
+| claude.ai (v1) | 2026-10-21 | Published. The operator ran requests in claude.ai; a person checked the 975x250 newsletter ad by eye. No seller has made a real set yet. |
 | ChatGPT Enterprise | not yet | |
 
 ## Known limits
