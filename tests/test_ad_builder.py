@@ -1,6 +1,7 @@
 """Tests for skills/ad-builder/scripts/build_ads.py.
 
-Every test logo and photo is generated here. The repo holds no client assets.
+Every test logo and photo is generated here. The test font uploads are copies of
+the bundled open-license fonts. The repo holds no client assets.
 """
 
 import importlib.util
@@ -9,6 +10,7 @@ import copy as copy_module
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import zipfile
@@ -69,7 +71,7 @@ def photo_like(path, size=(400, 300), seed=5):
     return path
 
 
-def request(logo_path=None, photo=None, **copy_overrides):
+def request(logo_path=None, photo=None, font=None, **copy_overrides):
     copy = {
         "headline": {"text": "Fast, friendly plumbing help across Baltimore", "source": "drafted"},
         "short_headline": {"text": "Need a plumber today?", "source": "drafted"},
@@ -87,6 +89,8 @@ def request(logo_path=None, photo=None, **copy_overrides):
         photo = {"path": photo, "source": "supplied", "detail": "uploaded by the seller"}
     if photo is not None:
         raw["photo"] = photo
+    if font is not None:
+        raw["font"] = font
     return build_ads.normalize_request(raw)
 
 
@@ -185,10 +189,11 @@ def test_long_headline_without_short_fails_in_plain_words(tmp_path):
 
 @pytest.mark.parametrize("cta", ["Subscribe today", "Become a member", "Reserve a table", "Get tickets now"])
 @pytest.mark.parametrize("with_photo", [False, True])
-def test_common_15_character_calls_to_action_fit_every_size(tmp_path, cta, with_photo):
-    """The 728x90 and 320x50 buttons are wide enough for a common 15-character call to action."""
+@pytest.mark.parametrize("style", sorted(build_ads.FONT_STYLES))
+def test_common_15_character_calls_to_action_fit_every_size(tmp_path, cta, with_photo, style):
+    """The 728x90 and 320x50 buttons are wide enough for a common 15-character call to action, in every style."""
     photo = photo_like(str(tmp_path / "photo.jpg")) if with_photo else None
-    result = build_ads.build(request(None, photo, cta=cta), str(tmp_path / "out"))
+    result = build_ads.build(request(None, photo, font={"style": style}, cta=cta), str(tmp_path / "out"))
     assert len(result["files"]) == 5
 
 
@@ -519,15 +524,16 @@ def test_no_photo_build_reports_no_photo(tmp_path):
     assert manifest["photo"] is None
 
 
-def test_photo_with_copy_at_the_drafting_budgets(tmp_path):
-    """Copy drafted to the smallest budgets in sizes.json fits beside the photo in every size."""
+@pytest.mark.parametrize("style", sorted(build_ads.FONT_STYLES))
+def test_photo_with_copy_at_the_drafting_budgets(tmp_path, style):
+    """Copy drafted to the smallest budgets in sizes.json fits beside the photo in every size and style."""
     headline = "Fast, friendly plumbing help across Baltimore"
     short = "Need a plumber in Baltimore?"
     body = "Repairs, installs, and 24/7 emergency service from licensed local plumbing pros."
     cta = "Book a visit"
     assert (len(headline), len(short), len(body), len(cta)) == (45, 28, 80, 12)
     photo = photo_like(str(tmp_path / "photo.jpg"))
-    req = request(None, photo, headline=headline, short_headline=short, body=body, cta=cta)
+    req = request(None, photo, font={"style": style}, headline=headline, short_headline=short, body=body, cta=cta)
     result = build_ads.build(req, str(tmp_path / "out"))
     assert {f["size"] for f in result["files"] if f["photo"] == "shown"} == PHOTO_SIZES
 
@@ -726,3 +732,382 @@ def test_cli_with_photo_prints_photo_state_and_source(tmp_path):
     result = json.loads(proc.stdout)
     assert result["provenance"]["photo"]["source"] == "supplied"
     assert {f["size"]: f["photo"] for f in result["files"]}["320x50"] == "no room"
+
+
+# ---------------------------------------------------------------- fonts
+
+FONTS = os.path.join(SKILL, "assets", "fonts")
+
+
+def font_file(name):
+    with open(os.path.join(FONTS, name), "rb") as handle:
+        return handle.read()
+
+
+def upload(tmp_path, name, data=None, **extra):
+    """An uploaded-font request section. data defaults to the bundled file of that name."""
+    path = tmp_path / name
+    path.write_bytes(font_file(name) if data is None else data)
+    return {"path": str(path), "source": "supplied", "license": "client", **extra}
+
+
+def font_zip(tmp_path, entries, name="font.zip"):
+    path = tmp_path / name
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for entry, data in entries.items():
+            archive.writestr(entry, data)
+    return {"path": str(path), "source": "supplied", "license": "banner"}
+
+
+def manifest_of(result):
+    with open(os.path.join(result["folder"], "manifest.json"), encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def set_pixels(result):
+    return {f["size"]: Image.open(f["path"]).convert("RGB").tobytes() for f in result["files"]}
+
+
+def test_every_built_in_style_has_its_fonts_and_an_open_license():
+    for style, entry in build_ads.FONT_STYLES.items():
+        for weight in ("regular", "bold"):
+            assert os.path.isfile(os.path.join(FONTS, entry[weight])), (style, weight)
+        with open(os.path.join(FONTS, entry["license_file"]), encoding="utf-8") as handle:
+            assert "SIL Open Font License" in handle.read()
+    assert build_ads.FONT_STYLES["sans"]["regular"] == os.path.basename(build_ads.FONT_FILES["regular"])
+    assert build_ads.FONT_STYLES["sans"]["bold"] == os.path.basename(build_ads.FONT_FILES["bold"])
+
+
+def test_no_font_files_except_the_bundled_ones():
+    """No client font is in the repo: every font file in the skill is a built-in style."""
+    bundled = {entry[w] for entry in build_ads.FONT_STYLES.values() for w in ("regular", "bold")}
+    found = set()
+    for root, _, names in os.walk(ROOT):
+        if ".git" in root.split(os.sep):
+            continue
+        found |= {n for n in names if n.lower().endswith((".ttf", ".otf", ".woff", ".woff2", ".ttc"))}
+    assert found == bundled
+
+
+@pytest.mark.parametrize("style", sorted(build_ads.FONT_STYLES))
+@pytest.mark.parametrize("with_photo", [False, True])
+def test_each_built_in_style_builds_all_five_sizes_under_the_limit(tmp_path, style, with_photo):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    photo = photo_like(str(tmp_path / "photo.jpg"), size=(1600, 1000)) if with_photo else None
+    result = build_ads.build(request(logo, photo, font={"style": style}, cta="Subscribe today"), str(tmp_path / "out"))
+    assert {f["size"] for f in result["files"]} == set(EXPECTED_SIZES)
+    for item in result["files"]:
+        assert item["bytes"] <= 50_000
+        with Image.open(item["path"]) as image:
+            assert image.size == EXPECTED_SIZES[item["size"]]
+    font = manifest_of(result)["font"]
+    assert font["style"] == style and font["family"] == build_ads.FONT_STYLES[style]["family"]
+    assert result["provenance"]["font"] == {"source": "built-in", "family": font["family"], "detail": f"{style} style"}
+
+
+@pytest.mark.parametrize("style", ["serif", "slab", "condensed"])
+def test_a_built_in_style_changes_every_size(tmp_path, style):
+    default = set_pixels(build_ads.build(request(), str(tmp_path / "a")))
+    styled = set_pixels(build_ads.build(request(font={"style": style}), str(tmp_path / "b")))
+    assert all(default[size] != styled[size] for size in EXPECTED_SIZES)
+
+
+@pytest.mark.parametrize("style", sorted(build_ads.FONT_STYLES))
+def test_each_style_fits_copy_at_the_drafting_budgets(tmp_path, style):
+    """The budgets in sizes.json are measured with Liberation Sans. Every style must meet them."""
+    sizes = SPEC["sizes"]
+    smallest = lambda field: min(s["budget"][field] for s in sizes if field in s["budget"])
+    headline = min(s["budget"]["headline"] for s in sizes if s["headline"].get("short_headline") != "prefer")
+    words = "Fresh bread baked daily at our family bakery in Hampden since nineteen fifty".split()
+
+    def text(n):
+        out = ""
+        for word in words * 4:
+            if len(f"{out} {word}".strip()) > n:
+                break
+            out = f"{out} {word}".strip()
+        return out
+
+    req = request(
+        font={"style": style},
+        headline=text(headline), short_headline=text(smallest("short_headline")),
+        body=text(smallest("body")), cta=text(smallest("cta")),
+    )
+    result = build_ads.build(req, str(tmp_path / "out"))
+    assert len(result["files"]) == 5
+
+
+def test_default_font_is_recorded_but_not_in_provenance(tmp_path):
+    result = build_ads.build(request(), str(tmp_path / "out"))
+    assert manifest_of(result)["font"]["family"] == "Liberation Sans"
+    assert manifest_of(result)["font"]["source"] == "built-in"
+    assert "font" not in result["provenance"]
+
+
+def test_sans_style_matches_the_default(tmp_path):
+    default = set_pixels(build_ads.build(request(), str(tmp_path / "a")))
+    sans = set_pixels(build_ads.build(request(font={"style": "sans"}), str(tmp_path / "b")))
+    assert default == sans
+
+
+def test_fonts_reset_between_builds(tmp_path):
+    """A set made with an uploaded font must not leak that font into the next set."""
+    first = set_pixels(build_ads.build(request(), str(tmp_path / "a")))
+    build_ads.build(request(font=upload(tmp_path, "Oswald-Bold.ttf")), str(tmp_path / "b"))
+    assert set_pixels(build_ads.build(request(), str(tmp_path / "c"))) == first
+
+
+def test_uploaded_ttf_is_used_for_all_text_when_it_is_the_only_file(tmp_path):
+    result = build_ads.build(request(font=upload(tmp_path, "ZillaSlab-Regular.ttf")), str(tmp_path / "out"))
+    font = manifest_of(result)["font"]
+    assert font["family"] == "Zilla Slab" and font["source"] == "supplied"
+    assert font["files"]["regular"] == font["files"]["bold"]
+    assert font["files"]["regular"]["sha256"] == __import__("hashlib").sha256(font_file("ZillaSlab-Regular.ttf")).hexdigest()
+    assert any("has one weight" in w for w in result["warnings"])
+    assert result["provenance"]["font"]["license"] == "the client supplied the font"
+    styled = set_pixels(build_ads.build(request(font={"style": "slab"}), str(tmp_path / "slab")))
+    assert set_pixels(result) != styled  # the bold text is drawn in the regular weight
+
+
+def test_uploaded_regular_and_bold_files_match_the_built_in_style(tmp_path):
+    """Two uploaded files give the same pixels as the built-in style made from the same fonts."""
+    reg, bold = upload(tmp_path, "Oswald-Regular.ttf"), upload(tmp_path, "Oswald-Bold.ttf")
+    font = {"paths": [reg["path"], bold["path"]], "source": "supplied", "license": "banner", "detail": "client brand kit"}
+    result = build_ads.build(request(font=font), str(tmp_path / "out"))
+    built_in = build_ads.build(request(font={"style": "condensed"}), str(tmp_path / "builtin"))
+    assert set_pixels(result) == set_pixels(built_in)
+    facts = manifest_of(result)["font"]
+    assert facts["files"]["regular"]["weight"] == 400 and facts["files"]["bold"]["weight"] == 700
+    assert facts["license"] == "The Banner holds a license for the font"
+    assert result["provenance"]["font"]["detail"] == "client brand kit"
+    assert not any("one weight" in w for w in result["warnings"])
+
+
+def test_uploaded_zip_like_a_font_download(tmp_path):
+    """A zip shaped like a Google Fonts download: a license, a static/ folder, Mac junk, and a second family."""
+    font = font_zip(tmp_path, {
+        "OFL.txt": font_file("OFL-ZillaSlab.txt"),
+        "README.txt": b"hello",
+        "static/ZillaSlab-Bold.ttf": font_file("ZillaSlab-Bold.ttf"),
+        "static/ZillaSlab-Regular.ttf": font_file("ZillaSlab-Regular.ttf"),
+        "other/SourceSerif4-Regular.ttf": font_file("SourceSerif4-Regular.ttf"),
+        "__MACOSX/static/._ZillaSlab-Bold.ttf": b"\x00\x05\x16\x07junk",
+        "static/._ZillaSlab-Regular.ttf": b"junk",
+    })
+    result = build_ads.build(request(font=font), str(tmp_path / "out"))
+    facts = manifest_of(result)["font"]
+    assert facts["family"] == "Zilla Slab"
+    assert facts["files"]["regular"]["file"] == "static/ZillaSlab-Regular.ttf"
+    assert facts["files"]["bold"]["file"] == "static/ZillaSlab-Bold.ttf"
+    assert set_pixels(result) == set_pixels(build_ads.build(request(font={"style": "slab"}), str(tmp_path / "slab")))
+    assert sorted(os.listdir(result["folder"])) == sorted([f["file"] for f in manifest_of(result)["files"]] + ["manifest.json", manifest_of(result)["zip"]])
+
+
+def test_uploaded_font_bytes_never_land_in_the_output(tmp_path):
+    result = build_ads.build(request(font=upload(tmp_path, "Oswald-Bold.ttf")), str(tmp_path / "out"))
+    for name in os.listdir(tmp_path / "out"):
+        assert not name.startswith(".ad-builder-")
+    for root, _, names in os.walk(result["folder"]):
+        assert not any(n.lower().endswith((".ttf", ".otf")) for n in names)
+
+
+def _face(file, family="Brand", weight=400, width=5, italic=False, variable=False):
+    return (file, json.dumps(dict(family=family, style="", weight=weight, width=width, italic=italic, variable=variable)).encode())
+
+
+@pytest.mark.parametrize(
+    "faces,regular,bold",
+    [
+        ([_face("r", weight=400), _face("b", weight=700), _face("l", weight=300), _face("bl", weight=900)], "r", "b"),
+        ([_face("r", weight=400), _face("i", weight=400, italic=True), _face("bi", weight=700, italic=True)], "r", "r"),
+        ([_face("v", weight=400, variable=True), _face("r", weight=400), _face("b", weight=700)], "r", "b"),
+        ([_face("v", weight=400, variable=True)], "v", "v"),
+        ([_face("m", weight=500), _face("sb", weight=600)], "m", "sb"),
+        ([_face("b", weight=700)], "b", "b"),
+        ([_face("i", weight=400, italic=True)], "i", "i"),
+        ([_face("cr", family="Brand Cond", width=3), _face("cb", family="Brand Cond", width=3, weight=700),
+          _face("nr", width=5)], "nr", "nr"),
+        ([_face("a1", family="A"), _face("b1", family="B"), _face("b2", family="B", weight=700)], "b1", "b2"),
+        # A condensed family can declare a normal width. The shorter name wins a tie.
+        ([_face("cr", family="Brand Condensed"), _face("cb", family="Brand Condensed", weight=700),
+          _face("cl", family="Brand Condensed", weight=300), _face("r", family="Brand"), _face("b", family="Brand", weight=700)], "r", "b"),
+        # A complete family wins over a longer list of light weights.
+        ([_face("t", family="Brand", weight=100), _face("l", family="Brand", weight=300), _face("x", family="Brand", weight=200),
+          _face("r", family="Brand Text"), _face("b", family="Brand Text", weight=700)], "r", "b"),
+    ],
+)
+def test_choose_faces(monkeypatch, faces, regular, bold):
+    monkeypatch.setattr(build_ads, "font_facts", lambda data: json.loads(data))
+    monkeypatch.setattr(build_ads, "_loads", lambda data: True)
+    _, got_regular, got_bold = build_ads.choose_faces(faces)
+    assert (got_regular["file"], got_bold["file"]) == (regular, bold)
+
+
+def test_font_facts_reads_the_bundled_fonts():
+    facts = build_ads.font_facts(font_file("SourceSerif4-Bold.ttf"))
+    assert facts["family"] == "Source Serif 4" and facts["weight"] == 700 and not facts["italic"] and not facts["variable"]
+    assert build_ads.font_facts(font_file("Oswald-Regular.ttf"))["weight"] == 400
+
+
+@pytest.mark.parametrize(
+    "name,data,phrase",
+    [
+        ("brand.woff", b"wOFF\x00\x01\x00\x00" + b"\x00" * 64, "web font (WOFF or WOFF2)"),
+        ("brand.woff2", b"wOF2\x00\x01\x00\x00" + b"\x00" * 64, "web font (WOFF or WOFF2)"),
+        ("brand.ttf", b"wOF2\x00\x01\x00\x00" + b"\x00" * 64, "web font (WOFF or WOFF2)"),
+        ("brand.ttc", b"ttcf\x00\x01\x00\x00" + b"\x00" * 64, "font collection"),
+        ("brand.ttf", b"this is not a font", "could not read the font file"),
+        ("brand.ttf", b"", "could not read the font file"),
+        ("brand.ttf", None, "could not use the uploaded font"),
+        ("brand.zip", b"PK\x03\x04 not really a zip", "could not open the font zip"),
+    ],
+)
+def test_bad_font_files_fail_in_plain_words(tmp_path, name, data, phrase):
+    if data is None:  # a real font cut short: the header is right, the tables are gone
+        data = font_file("Oswald-Regular.ttf")[:300]
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(font=upload(tmp_path, name, data)), str(tmp_path / "out"))
+    assert phrase in str(problem.value)
+    assert published(tmp_path / "out") == []
+
+
+@pytest.mark.parametrize(
+    "entries,phrase",
+    [
+        ({"OFL.txt": b"license", "README.md": b"hi"}, "no TTF or OTF font"),
+        ({"web/Brand.woff2": b"wOF2....", "web/Brand.woff": b"wOFF...."}, "only web fonts"),
+        ({"Brand-Regular.ttf": b"not a font at all"}, "no TTF or OTF font"),
+        ({"Brand-Regular.ttf": b"\x00\x01\x00\x00" + b"\x00" * 40}, "could not use the uploaded font"),
+    ],
+)
+def test_zip_with_no_usable_font_fails(tmp_path, entries, phrase):
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(font=font_zip(tmp_path, entries)), str(tmp_path / "out"))
+    assert phrase in str(problem.value)
+    assert published(tmp_path / "out") == []
+
+
+def test_zip_with_too_many_files_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_ads, "MAX_FONT_ZIP_ENTRIES", 3)
+    font = font_zip(tmp_path, {f"f{i}.txt": b"x" for i in range(4)})
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(font=font), str(tmp_path / "out"))
+    assert "too many files" in str(problem.value)
+
+
+def test_missing_font_file(tmp_path):
+    font = {"path": str(tmp_path / "nope.ttf"), "source": "supplied", "license": "client"}
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(font=font), str(tmp_path / "out"))
+    assert "could not find the font file" in str(problem.value)
+
+
+def test_uploaded_font_that_cannot_draw_the_copy_fails(tmp_path):
+    """Oswald has Latin, Cyrillic, and Vietnamese, but no Greek."""
+    font = upload(tmp_path, "Oswald-Regular.ttf")
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(font=font, cta="Καλώς"), str(tmp_path / "out"))
+    assert "The Oswald font cannot draw these characters" in str(problem.value)
+    assert published(tmp_path / "out") == []
+    # The same copy works in the default font, so the check is about the uploaded font.
+    assert build_ads.build(request(cta="Καλώς"), str(tmp_path / "ok"))["ok"]
+
+
+def test_glyph_check_uses_the_weight_that_draws_the_text(tmp_path, monkeypatch):
+    """The body is drawn in the regular weight, so a character missing only there is caught."""
+    real = build_ads.missing_glyphs
+    monkeypatch.setattr(build_ads, "missing_glyphs", lambda text, weight="bold": ["Ж"] if weight == "regular" and "Ж" in text else real(text, weight))
+    with pytest.raises(build_ads.InputProblem):
+        build_ads.check_glyphs(request(body="Ж body copy"))
+    build_ads.check_glyphs(request(cta="Ж"))
+
+
+def test_uploaded_font_fit_message_gives_a_length_that_fits(tmp_path):
+    """The budgets fit the built-in fonts, but an uploaded font can be wider.
+
+    A spec with an inflated call-to-action budget stands in for a wide font: the
+    budget no longer fits, so the message must give a length measured in the font.
+    """
+    spec = copy_module.deepcopy(SPEC)
+    for size in spec["sizes"]:
+        size["budget"]["cta"] = 99
+    cta = "Subscribe to The Baltimore Banner today"
+    with pytest.raises(build_ads.FitProblem) as problem:
+        build_ads.build(request(font=upload(tmp_path, "SourceSerif4-Bold.ttf"), cta=cta), str(tmp_path / "out"), spec)
+    message = str(problem.value)
+    n = int(re.search(r"about (\d+) characters", message).group(1))
+    assert "call to action" in message and n < len(cta)
+    size = next(s for s in spec["sizes"] if f"({s['id']})" in message)
+    x, y, width, height = size["cta"]["box"]
+    pad = round(height * 0.32)
+    assert build_ads.fit_text(cta[:n], [x, y, width - 2 * pad, height - 4], 1, size["cta"]["max_px"], size["cta"]["min_px"], "bold")
+    # The default font keeps the sizes.json budget in its messages.
+    with pytest.raises(build_ads.FitProblem) as problem:
+        build_ads.build(request(cta=cta), str(tmp_path / "default"), spec)
+    assert "about 99 characters" in str(problem.value)
+
+
+def test_fitting_length_never_exceeds_the_budget():
+    box = [0, 0, 1000, 100]
+    assert build_ads.fitting_length(5, "a b c d e f g h", box, 1, 20, 10, "bold") == 5
+    assert build_ads.fitting_length(40, "Supercalifragilistic", [0, 0, 10, 10], 1, 20, 10, "bold") == 40
+
+
+@pytest.mark.parametrize(
+    "font,phrase",
+    [
+        ({"style": "script"}, "font style must be one of"),
+        ({"style": "serif", "path": "f.ttf"}, "either a font style or an uploaded font"),
+        ({"path": "f.ttf", "source": "supplied"}, "confirm that the client supplied the font"),
+        ({"path": "f.ttf", "source": "supplied", "license": "yes"}, "confirm that the client supplied the font"),
+        ({"path": "f.ttf", "source": "found", "license": "client"}, "only a font file that the seller uploads"),
+        ({"path": "f.ttf", "license": "client"}, "only a font file that the seller uploads"),
+        ({"path": "", "source": "supplied", "license": "client"}, "file path"),
+        ({"paths": [], "source": "supplied", "license": "client"}, "file path"),
+        ({"path": "a.ttf", "paths": ["b.ttf"], "source": "supplied", "license": "client"}, "file path"),
+        ({"paths": ["f.ttf"] * 21, "source": "supplied", "license": "client"}, "at most 20"),
+        ({"url": "https://fonts.example/brand.ttf"}, "does not know"),
+    ],
+)
+def test_bad_font_requests(font, phrase):
+    with pytest.raises(build_ads.InputProblem) as problem:
+        request(font=font)
+    assert phrase in str(problem.value)
+
+
+def test_cli_with_uploaded_zip(tmp_path):
+    font = font_zip(tmp_path, {
+        "Oswald-Regular.ttf": font_file("Oswald-Regular.ttf"),
+        "Oswald-Bold.ttf": font_file("Oswald-Bold.ttf"),
+    })
+    raw = {
+        "advertiser": "Acme",
+        "font": {**font, "detail": "client brand kit"},
+        "copy": {"headline": {"text": "Hello Baltimore", "source": "supplied"}, "cta": {"text": "Visit", "source": "supplied"}},
+    }
+    proc = run_cli(tmp_path, raw)
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout)
+    assert result["provenance"]["font"] == {
+        "source": "supplied", "family": "Oswald", "detail": "client brand kit",
+        "license": "The Banner holds a license for the font",
+    }
+
+
+def test_cli_woff_exit_code_and_message(tmp_path):
+    raw = {
+        "advertiser": "Acme",
+        "font": upload(tmp_path, "brand.woff2", b"wOF2" + b"\x00" * 40),
+        "copy": {"headline": {"text": "Hello Baltimore", "source": "supplied"}, "cta": {"text": "Visit", "source": "supplied"}},
+    }
+    proc = run_cli(tmp_path, raw)
+    assert proc.returncode == 2
+    assert json.loads(proc.stdout)["kind"] == "input"
+    assert "web font" in proc.stderr
+
+
+def test_italic_only_font_warns(tmp_path, monkeypatch):
+    real = build_ads.font_facts
+    monkeypatch.setattr(build_ads, "font_facts", lambda data: {**real(data), "italic": True})
+    result = build_ads.build(request(font=upload(tmp_path, "ZillaSlab-Regular.ttf")), str(tmp_path / "out"))
+    assert any("only italic faces" in w for w in result["warnings"])

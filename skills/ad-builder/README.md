@@ -55,9 +55,24 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   - The set is all or nothing. If one size fails, the script publishes no files.
   - `manifest.json` in each set records the inputs, where each one came from,
     and the encoder setting and byte count of each file.
-- [`assets/fonts/`](assets/fonts/) holds Liberation Sans (SIL Open Font
-  License, in `OFL.txt`). The ads look the same in every sandbox, whatever fonts
-  the sandbox has.
+- [`assets/fonts/`](assets/fonts/) holds one font per built-in style, each
+  under the SIL Open Font License 1.1, with its license file next to it. The
+  ads look the same in every sandbox, whatever fonts the sandbox has.
+
+  | Style | Font | License file | Source |
+  |---|---|---|---|
+  | sans (default) | Liberation Sans | `OFL-LiberationSans.txt` | unchanged since v1 |
+  | serif | Source Serif 4 | `OFL-SourceSerif4.txt` | adobe-fonts/source-serif `TTF/` at 80d3f88 |
+  | slab | Zilla Slab | `OFL-ZillaSlab.txt` | google/fonts `ofl/zillaslab/` at e7db6ca |
+  | condensed | Oswald | `OFL-Oswald.txt` | googlefonts/OswaldFont `fonts/ttf/` at 8979526 |
+
+  The font files are unmodified. Source Serif has a Reserved Font Name, so a
+  subset or other change would need a new name. Zilla Slab replaces Roboto Slab
+  from the ticket's candidate list, because Roboto Slab is under the Apache
+  License, not the OFL.
+
+  A seller can also upload the client's font. It stays in the chat and never
+  goes into this repo.
 - [`claude/`](claude/) holds the claude.ai packaging: `build_zip.py` makes the
   upload zip, `PUBLISH.md` is the publish guide, and `sandbox_probe.py` reports
   what a claude.ai sandbox provides.

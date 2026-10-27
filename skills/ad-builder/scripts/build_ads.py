@@ -7,7 +7,8 @@ Usage:
 The request format is in reference/request-format.md. The sizes, layouts, and the
 byte limit are in reference/sizes.json. This script makes every layout decision;
 the assistant only supplies content. An optional seller photo uses each size's
-photo_layout from sizes.json.
+photo_layout from sizes.json. An optional font is a built-in style or a font file
+that the seller uploads.
 
 The set is all or nothing. The images are built in a temporary folder and moved
 to OUTPUT_DIR only after all five pass their checks. On any problem, nothing is
@@ -27,6 +28,7 @@ import os
 import platform
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import traceback
@@ -41,7 +43,7 @@ try:
 except ImportError:  # reported in plain words by check_environment()
     PIL = None
 
-RENDERER_VERSION = "1.1.0"
+RENDERER_VERSION = "1.2.0"
 MIN_PILLOW = (8, 2)
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -51,6 +53,24 @@ FONT_FILES = {
     "regular": os.path.join(FONT_DIR, "LiberationSans-Regular.ttf"),
     "bold": os.path.join(FONT_DIR, "LiberationSans-Bold.ttf"),
 }
+# One open-license font per style. "sans" is the default and uses FONT_FILES.
+FONT_STYLES = {
+    "sans": {"family": "Liberation Sans", "regular": "LiberationSans-Regular.ttf", "bold": "LiberationSans-Bold.ttf", "license_file": "OFL-LiberationSans.txt"},
+    "serif": {"family": "Source Serif 4", "regular": "SourceSerif4-Regular.ttf", "bold": "SourceSerif4-Bold.ttf", "license_file": "OFL-SourceSerif4.txt"},
+    "slab": {"family": "Zilla Slab", "regular": "ZillaSlab-Regular.ttf", "bold": "ZillaSlab-Bold.ttf", "license_file": "OFL-ZillaSlab.txt"},
+    "condensed": {"family": "Oswald", "regular": "Oswald-Regular.ttf", "bold": "Oswald-Bold.ttf", "license_file": "OFL-Oswald.txt"},
+}
+DEFAULT_STYLE = "sans"
+# The seller's answer when asked about the license of an uploaded font.
+FONT_LICENSES = {
+    "client": "the client supplied the font",
+    "banner": "The Banner holds a license for the font",
+}
+MAX_FONT_UPLOADS = 20
+MAX_FONT_FILE_BYTES = 25_000_000
+MAX_FONT_ZIP_ENTRIES = 500
+MAX_FONT_ZIP_BYTES = 100_000_000
+SFNT_MAGIC = (b"\x00\x01\x00\x00", b"true", b"OTTO")
 
 MAX_LOGO_FILE_BYTES = 25_000_000
 MAX_LOGO_PIXELS = 40_000_000
@@ -203,7 +223,7 @@ def load_request(path):
 
 
 def normalize_request(raw):
-    _check_keys(raw, ("advertiser", "logo", "photo", "copy", "colors"), "top-level")
+    _check_keys(raw, ("advertiser", "logo", "photo", "font", "copy", "colors"), "top-level")
     request = {"advertiser": _clean_text(raw.get("advertiser"), "advertiser name")}
 
     copy = raw.get("copy")
@@ -248,6 +268,8 @@ def normalize_request(raw):
             raise InputProblem(f"The photo focus must be one of: {', '.join(FOCUS_POINTS)}.")
         request["photo"] = {"path": photo["path"], "source": "supplied", "detail": detail, "focus": focus}
 
+    request["font"] = normalize_font(raw.get("font"))
+
     colors = raw.get("colors")
     if colors is None:
         request["colors"] = None
@@ -261,6 +283,35 @@ def normalize_request(raw):
             "detail": detail,
         }
     return request
+
+
+def normalize_font(font):
+    """A built-in style ({"style": ...}), an uploaded font ({"paths": [...], ...}), or None."""
+    if font is None:
+        return None
+    _check_keys(font, ("style", "path", "paths", "source", "license", "detail"), "font")
+    if "style" in font:
+        if len(font) > 1:
+            raise InputProblem("Give either a font style or an uploaded font, not both.")
+        if font["style"] not in FONT_STYLES:
+            raise InputProblem(f"The font style must be one of: {', '.join(FONT_STYLES)}.")
+        return {"style": font["style"]}
+    if ("path" in font) == ("paths" in font):
+        raise InputProblem("The uploaded font needs a file path.")
+    paths = [font["path"]] if "path" in font else font["paths"]
+    if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
+        raise InputProblem("The uploaded font needs a file path.")
+    if len(paths) > MAX_FONT_UPLOADS:
+        raise InputProblem(f"Send at most {MAX_FONT_UPLOADS} font files. A zip of the font family also works.")
+    if font.get("source") != "supplied":
+        raise InputProblem("The ad builder uses only a font file that the seller uploads. It does not download fonts.")
+    if font.get("license") not in FONT_LICENSES:
+        raise InputProblem(
+            "Before I use an uploaded font, confirm that the client supplied the font or that "
+            "The Banner holds a license for it. Some font licenses do not allow upload to a cloud service."
+        )
+    _, detail = _source(font, "font", ("supplied",))
+    return {"paths": paths, "source": "supplied", "license": font["license"], "detail": detail}
 
 
 def slugify(name):
@@ -450,18 +501,277 @@ def logo_tone(logo):
     return tuple(round(c / n) for c in total) if n else (0, 0, 0)
 
 
+# ---------------------------------------------------------------- font
+
+
+def _clean_name(text):
+    """A font's own name, made safe to show: printable characters only, 64 at most."""
+    text = "".join(c for c in text if unicodedata.category(c)[0] not in ("C", "Z") or c == " ")
+    return " ".join(text.split())[:64]
+
+
+def _name_table(data, offset):
+    """Family and style names (IDs 1, 2, 16, 17) from an sfnt name table. English Windows names first."""
+    count, strings = struct.unpack(">HH", data[offset + 2:offset + 6])
+    found = {}
+    for i in range(count):
+        platform, encoding, language, name_id, length, at = struct.unpack(
+            ">6H", data[offset + 6 + 12 * i:offset + 18 + 12 * i]
+        )
+        if name_id not in (1, 2, 16, 17):
+            continue
+        raw = data[offset + strings + at:offset + strings + at + length]
+        if platform == 3 and encoding in (0, 1, 10):
+            text, rank = raw.decode("utf-16-be", "replace"), 0 if language == 0x409 else 1
+        elif platform == 1 and encoding == 0:
+            text, rank = raw.decode("latin-1"), 2
+        else:
+            continue
+        if name_id not in found or rank < found[name_id][0]:
+            found[name_id] = (rank, _clean_name(text))
+    return {k: v[1] for k, v in found.items()}
+
+
+def font_facts(data):
+    """Family, style, weight, width, italic, and variable from a TrueType or OpenType font.
+
+    None if the font's tables are missing or damaged.
+    """
+    try:
+        tables = {}
+        for i in range(struct.unpack(">H", data[4:6])[0]):
+            tag, _, offset, _ = struct.unpack(">4sIII", data[12 + 16 * i:28 + 16 * i])
+            tables[tag] = offset
+        os2 = tables[b"OS/2"]
+        weight, width = struct.unpack(">HH", data[os2 + 4:os2 + 8])
+        selection = struct.unpack(">H", data[os2 + 62:os2 + 64])[0]
+        names = _name_table(data, tables[b"name"])
+    except (KeyError, struct.error):
+        return None
+    family = names.get(16) or names.get(1)
+    if not family:
+        return None
+    return {
+        "family": family,
+        "style": names.get(17) or names.get(2) or "",
+        "weight": weight,
+        "width": width,
+        "italic": bool(selection & 1),
+        "variable": b"fvar" in tables,
+    }
+
+
+def font_kind(name, data):
+    """'sfnt' for a TrueType or OpenType font, 'web' for WOFF/WOFF2, 'collection' for TTC, else None."""
+    lower = name.lower()
+    if data[:4] in (b"wOFF", b"wOF2") or lower.endswith((".woff", ".woff2")):
+        return "web"
+    if data[:4] == b"ttcf" or lower.endswith((".ttc", ".otc")):
+        return "collection"
+    if data[:4] in SFNT_MAGIC:
+        return "sfnt"
+    return None
+
+
+def _fonts_from_zip(data):
+    """(name, bytes) for each TrueType or OpenType file in a zip. Reads in memory; writes nothing."""
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+        infos = archive.infolist()
+    except (zipfile.BadZipFile, OSError, ValueError):
+        raise InputProblem("I could not open the font zip. It may be damaged. Download the font again and upload it.")
+    if len(infos) > MAX_FONT_ZIP_ENTRIES:
+        raise InputProblem("The font zip has too many files. Send only the font family's TTF or OTF files.")
+    found, web, total = [], 0, 0
+    for info in infos:
+        base = info.filename.rsplit("/", 1)[-1]
+        if info.filename.endswith("/"):
+            continue
+        kind = font_kind(base, b"")
+        if kind == "web":
+            web += 1
+            continue
+        if not base.lower().endswith((".ttf", ".otf")) or info.file_size > MAX_FONT_FILE_BYTES:
+            continue
+        if info.flag_bits & 0x1:
+            raise InputProblem("The font zip is password-protected. Send it without a password.")
+        total += info.file_size
+        if total > MAX_FONT_ZIP_BYTES:
+            raise InputProblem("The font zip is too large. Send only the font family's TTF or OTF files.")
+        try:
+            body = archive.read(info)
+        except Exception:  # a damaged entry is skipped, like any other unusable file
+            continue
+        if font_kind(base, body) == "sfnt":  # Mac "._" resource files fail this test
+            found.append((info.filename, body))
+    if not found and web:
+        raise InputProblem(
+            "The font zip has only web fonts (WOFF or WOFF2), which the ad builder cannot use. "
+            "Send the TTF or OTF files of the font."
+        )
+    if not found:
+        raise InputProblem("The font zip has no TTF or OTF font that the ad builder can use.")
+    return found
+
+
+def read_font_upload(path):
+    """(name, bytes) for each font in one uploaded file: a TTF, an OTF, or a zip of them."""
+    if not os.path.isfile(path):
+        raise InputProblem("I could not find the font file. Upload it again.")
+    if os.path.getsize(path) > MAX_FONT_FILE_BYTES:
+        raise InputProblem("The font file is too large. Send the TTF or OTF files of the font.")
+    with open(path, "rb") as handle:
+        data = handle.read()
+    name = os.path.basename(path)
+    if data[:4] == b"PK\x03\x04":
+        return _fonts_from_zip(data)
+    kind = font_kind(name, data)
+    if kind == "web":
+        raise InputProblem(
+            "The font is a web font (WOFF or WOFF2), which the ad builder cannot use. "
+            "Send the TTF or OTF file of the font, or a zip of those files."
+        )
+    if kind == "collection":
+        raise InputProblem("The font file is a font collection (TTC), which the ad builder cannot use. Send TTF or OTF files.")
+    if kind is None:
+        raise InputProblem(
+            "I could not read the font file. It may be damaged, or it is not a font. "
+            "Send a TTF or OTF file, or a zip of those files."
+        )
+    return [(name, data)]
+
+
+def _loads(data):
+    try:
+        font = ImageFont.truetype(io.BytesIO(data), 24)
+        font.getbbox("Ag")
+        return True
+    except Exception:
+        return False
+
+
+def choose_faces(files):
+    """Pick the regular and bold faces from uploaded font files.
+
+    Italic faces are skipped. Among the families, the order is: normal width, then
+    a family with both a regular and a bold face, then the shortest name ("Roboto"
+    before "Roboto Condensed", which can also declare a normal width), then the most
+    faces. Regular is the face nearest weight 400. Bold is the face nearest weight
+    700 among faces of weight 600 or more; when there is none, the regular face does
+    both. A static face wins over a variable one of the same weight.
+    """
+    faces = []
+    for name, data in files:
+        facts = font_facts(data)
+        if facts is not None and _loads(data):
+            faces.append({"file": name, "data": data, **facts})
+    if not faces:
+        raise InputProblem(
+            "I could not use the uploaded font. The file may be damaged. "
+            "Send a TTF or OTF file, or a zip of those files."
+        )
+    upright = [f for f in faces if not f["italic"]] or faces
+    groups = {}
+    for face in upright:
+        groups.setdefault((face["family"], face["width"]), []).append(face)
+    def rank(item):
+        (family, width), group = item
+        complete = any(f["weight"] < 600 for f in group) and any(f["weight"] >= 600 for f in group)
+        return (abs(width - 5), not complete, len(family), -len(group), family)
+
+    (family, width), group = min(groups.items(), key=rank)
+    regular = min(group, key=lambda f: (abs(f["weight"] - 400), f["variable"], f["file"]))
+    bolds = [f for f in group if f["weight"] >= 600 and f is not regular]
+    bold = min(bolds, key=lambda f: (abs(f["weight"] - 700), f["variable"], f["file"])) if bolds else regular
+    return family, regular, bold
+
+
+def resolve_fonts(request):
+    """The fonts for this build: {"regular": ..., "bold": ..., "facts": ..., "warnings": [...]}.
+
+    Each weight is (cache key, path or bytes). Raises InputProblem in plain words.
+    """
+    font = request.get("font")
+    if font is None or "style" in font:
+        style = font["style"] if font else DEFAULT_STYLE
+        entry = FONT_STYLES[style]
+        paths = {w: os.path.join(FONT_DIR, entry[w]) for w in ("regular", "bold")}
+        for path in paths.values():
+            try:
+                ImageFont.truetype(path, 12)
+            except Exception:
+                raise EnvironmentProblem(
+                    f"The ad builder could not load its font file ({os.path.basename(path)}). "
+                    "The skill package may be incomplete. No ads were made."
+                )
+        facts = {
+            "style": style,
+            "family": entry["family"],
+            "source": "built-in",
+            "files": {w: entry[w] for w in ("regular", "bold")},
+            "license": f"SIL Open Font License 1.1 ({entry['license_file']})",
+        }
+        return {"regular": (paths["regular"], paths["regular"]), "bold": (paths["bold"], paths["bold"]), "facts": facts, "warnings": []}
+
+    files = []
+    for path in font["paths"]:
+        files.extend(read_font_upload(path))
+    family, regular, bold = choose_faces(files)
+    warnings_out = []
+    if regular is bold:
+        warnings_out.append(
+            f"The uploaded {family} font has one weight, so all text in the ads uses it. "
+            "The headline and the button are not bold."
+        )
+    if regular["italic"]:
+        warnings_out.append(f"The uploaded {family} font has only italic faces, so all text in the ads is italic.")
+    if regular["variable"]:
+        warnings_out.append(f"The uploaded {family} font is a variable font. The ads use its default weight.")
+    picked = {}
+    for weight, face in (("regular", regular), ("bold", bold)):
+        digest = hashlib.sha256(face["data"]).hexdigest()
+        picked[weight] = {
+            "file": face["file"],
+            "style": face["style"],
+            "weight": face["weight"],
+            "variable": face["variable"],
+            "sha256": digest,
+        }
+    facts = {
+        "style": "uploaded",
+        "family": family,
+        "source": "supplied",
+        "files": picked,
+        "license": FONT_LICENSES[font["license"]],
+    }
+    return {
+        "regular": ("upload:" + picked["regular"]["sha256"], regular["data"]),
+        "bold": ("upload:" + picked["bold"]["sha256"], bold["data"]),
+        "facts": facts,
+        "warnings": warnings_out,
+    }
+
+
 # ---------------------------------------------------------------- text
 
 
 _font_cache = {}
 _glyph_cache = {}
+# The fonts in use: weight -> (cache key, path or bytes). build() sets them for each set.
+_active_fonts = {weight: (path, path) for weight, path in FONT_FILES.items()}
+
+
+def use_fonts(fonts):
+    """Draw all text with these fonts (from resolve_fonts) until the next call."""
+    _active_fonts.update(regular=fonts["regular"], bold=fonts["bold"])
 
 
 def get_font(weight, px):
-    key = (weight, px)
-    if key not in _font_cache:
-        _font_cache[key] = ImageFont.truetype(FONT_FILES[weight], px)
-    return _font_cache[key]
+    key, source = _active_fonts[weight]
+    if (key, px) not in _font_cache:
+        # A font in memory needs a new stream for each size.
+        _font_cache[key, px] = ImageFont.truetype(io.BytesIO(source) if isinstance(source, bytes) else source, px)
+    return _font_cache[key, px]
 
 
 def _glyph_bitmap(font, char):
@@ -472,14 +782,14 @@ def _glyph_bitmap(font, char):
 
 
 def missing_glyphs(text, weight="bold"):
-    """Characters the bundled font cannot draw (they would print as empty boxes)."""
+    """Characters the font in use cannot draw (they would print as empty boxes)."""
     font = get_font(weight, 32)
     notdef = _glyph_bitmap(font, "\U0010FFFD")
     missing = []
     for char in sorted(set(text)):
         if char.isspace():
             continue
-        key = (weight, char)
+        key = (_active_fonts[weight][0], char)
         if key not in _glyph_cache:
             _glyph_cache[key] = _glyph_bitmap(font, char) == notdef
         if _glyph_cache[key]:
@@ -521,6 +831,18 @@ def fit_text(text, box, max_lines, max_px, min_px, weight):
     return None
 
 
+def fitting_length(budget, text, box, max_lines, max_px, min_px, weight):
+    """A target length for text that does not fit: the longest start of it, at a word
+    boundary, that fits in the font in use. Never more than the budget. The budgets in
+    sizes.json are measured for the built-in fonts; an uploaded font can be wider."""
+    words = text.split(" ")
+    for n in range(len(words) - 1, 0, -1):
+        start = " ".join(words[:n])
+        if fit_text(start, box, max_lines, max_px, min_px, weight):
+            return min(budget, len(start))
+    return budget
+
+
 def draw_text_block(draw, fit, box, align, fill):
     x, y, width, height = box
     font = get_font(fit["weight"], fit["px"])
@@ -549,6 +871,12 @@ def plan_size(size, request):
     if size.get("with_photo"):
         name += " with the photo"
     plan = {"dropped": [], "notes": []}
+    uploaded_font = bool(request.get("font") and "paths" in request["font"])
+
+    def target(budget, text, box, max_lines, spec, weight):
+        if not uploaded_font:
+            return budget
+        return fitting_length(budget, text, box, max_lines, spec["max_px"], spec["min_px"], weight)
 
     headline_spec = size["headline"]
     headline_box = headline_spec["box"]
@@ -578,15 +906,15 @@ def plan_size(size, request):
             )
         label = variant.replace("_", " ")
         budget = size["budget"].get(variant, size["budget"]["headline"])
+        budget = target(budget, copy[variant]["text"], headline_box, headline_spec["max_lines"], headline_spec, "bold")
         raise FitProblem(f"The {label} is too long for the {name} ad. Shorten it to about {budget} characters.")
     plan["headline"] = {"variant": variant, "box": headline_box, **fit}
 
     if body_spec and "body" in copy:
         fit = fit_text(copy["body"]["text"], body_spec["box"], body_spec["max_lines"], body_spec["max_px"], body_spec["min_px"], "regular")
         if fit is None:
-            raise FitProblem(
-                f"The body copy is too long for the {name} ad. Shorten it to about {size['budget']['body']} characters."
-            )
+            budget = target(size["budget"]["body"], copy["body"]["text"], body_spec["box"], body_spec["max_lines"], body_spec, "regular")
+            raise FitProblem(f"The body copy is too long for the {name} ad. Shorten it to about {budget} characters.")
         plan["body"] = {"box": body_spec["box"], **fit}
 
     cta_spec = size["cta"]
@@ -594,9 +922,8 @@ def plan_size(size, request):
     pad = round(height * 0.32)
     fit = fit_text(copy["cta"]["text"], [x, y, width - 2 * pad, height - 4], 1, cta_spec["max_px"], cta_spec["min_px"], "bold")
     if fit is None:
-        raise FitProblem(
-            f"The call to action is too long for the {name} ad. Shorten it to about {size['budget']['cta']} characters."
-        )
+        budget = target(size["budget"]["cta"], copy["cta"]["text"], [x, y, width - 2 * pad, height - 4], 1, cta_spec, "bold")
+        raise FitProblem(f"The call to action is too long for the {name} ad. Shorten it to about {budget} characters.")
     text_width = get_font("bold", fit["px"]).getlength(fit["lines"][0])
     button_width = min(width, max(round(text_width) + 2 * pad, round(height * 2.4)))
     plan["cta"] = {"box": [x + (width - button_width) // 2, y, button_width, height], **fit}
@@ -799,13 +1126,22 @@ def build_style(request, spec, logo, logo_facts=None):
     }
 
 
-def check_glyphs(request):
-    texts = [request["advertiser"]] + [item["text"] for item in request["copy"].values()]
-    missing = sorted({c for t in texts for c in missing_glyphs(t)})
+def check_glyphs(request, font_facts=None):
+    """Check each text against the weight that draws it: the body in regular, the rest in bold."""
+    bold = [request["advertiser"]] + [item["text"] for field, item in request["copy"].items() if field != "body"]
+    regular = [request["copy"]["body"]["text"]] if "body" in request["copy"] else []
+    missing = sorted(
+        {c for t in bold for c in missing_glyphs(t, "bold")} | {c for t in regular for c in missing_glyphs(t, "regular")}
+    )
     if missing:
         shown = " ".join(missing)
+        if request.get("font") is None:
+            raise InputProblem(
+                f"The ad font cannot draw these characters: {shown}. Remove them (emoji are a common cause) and try again."
+            )
         raise InputProblem(
-            f"The ad font cannot draw these characters: {shown}. Remove them (emoji are a common cause) and try again."
+            f"The {font_facts['family']} font cannot draw these characters: {shown}. "
+            "Remove them (emoji are a common cause), or use another font."
         )
 
 
@@ -814,7 +1150,9 @@ def build(request, out_dir, spec=None):
     pillow_version = check_environment()
     spec = spec or load_spec()
     limit = spec["max_bytes"]
-    check_glyphs(request)
+    fonts = resolve_fonts(request)
+    use_fonts(fonts)
+    check_glyphs(request, fonts["facts"])
 
     logo, logo_facts = (None, None)
     if request["logo"] is not None:
@@ -863,6 +1201,7 @@ def build(request, out_dir, spec=None):
             warnings_out.append("The logo is close to the background color, so it was placed on a contrasting tile.")
         if logo is None:
             warnings_out.append("No logo was used. The advertiser name is shown in its place.")
+        warnings_out.extend(fonts["warnings"])
         if style["photo_upscales"]:
             warnings_out.append("The photo file is small, so it was enlarged and may look soft. A larger photo file would look sharper.")
         for item in files:
@@ -883,6 +1222,17 @@ def build(request, out_dir, spec=None):
         provenance["colors"] = {"source": style["source"], "detail": style["detail"]}
         if request.get("photo") is not None:
             provenance["photo"] = {"source": "supplied", "detail": request["photo"]["detail"] or "uploaded by the seller"}
+        if request.get("font") is not None:
+            facts = fonts["facts"]
+            if facts["source"] == "built-in":
+                provenance["font"] = {"source": "built-in", "family": facts["family"], "detail": f"{facts['style']} style"}
+            else:
+                provenance["font"] = {
+                    "source": "supplied",
+                    "family": facts["family"],
+                    "detail": request["font"]["detail"] or "uploaded by the seller",
+                    "license": facts["license"],
+                }
 
         zip_name = f"{os.path.basename(final)}.zip"
         with zipfile.ZipFile(os.path.join(work, zip_name), "w", zipfile.ZIP_STORED) as archive:
@@ -902,6 +1252,7 @@ def build(request, out_dir, spec=None):
             "colors": {"background": to_hex(style["background"]), "accent": to_hex(style["accent"])},
             "logo": logo_facts,
             "photo": {**photo_facts, "focus": request["photo"]["focus"]} if photo_facts else None,
+            "font": fonts["facts"],
             "provenance": provenance,
             "files": files,
             "zip": zip_name,

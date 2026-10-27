@@ -17,6 +17,7 @@ fields that are not listed here.
     "detail": "uploaded by the seller in this chat",
     "focus": "center"
   },
+  "font": {"style": "serif"},
   "copy": {
     "headline":       {"text": "Fast, friendly plumbing help across Baltimore", "source": "drafted"},
     "short_headline": {"text": "Need a plumber today?", "source": "drafted"},
@@ -43,6 +44,7 @@ fields that are not listed here.
 | `photo.path` | yes, with `photo` | The path to the file in the workspace. The same file types work as for the logo. |
 | `photo.source` | yes, with `photo` | Always `supplied`. The script accepts only a photo that the seller uploads. |
 | `photo.focus` | no | The part of the photo to keep when the script crops it: `center` (the default), `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, or `bottom-right`. |
+| `font` | no | A built-in style or an uploaded font. Omit it or use `null` for the default, Liberation Sans. See "The font". |
 | `copy.headline` | yes | The main message. |
 | `copy.short_headline` | no | A shorter headline for the small sizes. `sizes.json` says which sizes use it. |
 | `copy.body` | no | One or two supporting sentences. The small sizes drop it. |
@@ -71,6 +73,59 @@ which part of the photo stays in view.
 The script output tells you, for each size, whether the photo is in the ad
 (`"photo"`: `shown`, `no room`, or `tight`).
 
+## The font
+
+Use one of two forms.
+
+A built-in style:
+
+```json
+"font": {"style": "condensed"}
+```
+
+| `style` | Font |
+|---|---|
+| `sans` | Liberation Sans (the default) |
+| `serif` | Source Serif 4 |
+| `slab` | Zilla Slab |
+| `condensed` | Oswald |
+
+An uploaded font:
+
+```json
+"font": {
+  "paths": ["/path/to/Brand-Regular.ttf", "/path/to/Brand-Bold.ttf"],
+  "source": "supplied",
+  "license": "client",
+  "detail": "from the client's brand kit"
+}
+```
+
+| Field | Required | What it is |
+|---|---|---|
+| `path` or `paths` | yes | One file (`path`) or a list of up to 20 files (`paths`). Each file is a TTF, an OTF, or a zip of them. Not both fields. |
+| `source` | yes | Always `supplied`. The script accepts only a font file that the seller uploads. |
+| `license` | yes | The seller's answer to the license question: `client` (the client supplied the font) or `banner` (The Banner holds a license for it). |
+| `detail` | no | Where the font came from, for example "from the client's brand kit". |
+
+The script picks the faces itself:
+
+- It skips italic faces, and files in a zip that are not TTF or OTF.
+- If the files hold more than one family, it prefers a family with a normal
+  width, then one with both a regular and a bold face, then the shortest name
+  (so "Roboto" before "Roboto Condensed"), then the most faces.
+- Regular is the face nearest the normal weight (400). Bold is the face nearest
+  the bold weight (700). If there is no bold face, all the text uses the regular
+  face, and the output has a warning.
+
+The script refuses WOFF and WOFF2 files, TTC collections, damaged files, a zip
+with no usable font, and a font that cannot draw a character in the copy. Each
+refusal is a plain-words message, and no ads are made.
+
+The manifest records the font family, the files the script used, and their
+SHA-256. The output `provenance.font` names the font and, for an uploaded font,
+the license answer. The script never copies the font file into the output.
+
 ## Where each input came from
 
 Every copy item, the logo, the photo, and the colors carry a `source`:
@@ -81,13 +136,14 @@ Every copy item, the logo, the photo, and the colors carry a `source`:
 | `found` | The assistant found it, for example on the advertiser's website. | Required: where, for example the web address. |
 | `drafted` | The assistant wrote it. | Optional: what it was based on, for example the title of an article. |
 
-`logo` and `colors` accept only `supplied` and `found`. `photo` accepts only
-`supplied`.
+`logo` and `colors` accept only `supplied` and `found`. `photo` and an uploaded
+`font` accept only `supplied`.
 
 ## Length
 
 `sizes.json` gives an approximate character budget for each text field in each
 size (`budget`). When there is a photo, use the `budget` inside `photo_layout`
-for each size that has one. These numbers are a guide for drafting. The real test is
+for each size that has one. These numbers are a guide for drafting, and they fit every built-in font style.
+The real test is
 whether the text fits, and the script makes that test. When the text does not
 fit, the script names the size and the field, and gives a target length.

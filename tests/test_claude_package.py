@@ -36,7 +36,16 @@ def test_zip_layout(tmp_path):
         "ad-builder/scripts/build_ads.py",
         "ad-builder/assets/fonts/LiberationSans-Regular.ttf",
         "ad-builder/assets/fonts/LiberationSans-Bold.ttf",
-        "ad-builder/assets/fonts/OFL.txt",
+        "ad-builder/assets/fonts/OFL-LiberationSans.txt",
+        "ad-builder/assets/fonts/SourceSerif4-Regular.ttf",
+        "ad-builder/assets/fonts/SourceSerif4-Bold.ttf",
+        "ad-builder/assets/fonts/OFL-SourceSerif4.txt",
+        "ad-builder/assets/fonts/ZillaSlab-Regular.ttf",
+        "ad-builder/assets/fonts/ZillaSlab-Bold.ttf",
+        "ad-builder/assets/fonts/OFL-ZillaSlab.txt",
+        "ad-builder/assets/fonts/Oswald-Regular.ttf",
+        "ad-builder/assets/fonts/Oswald-Bold.ttf",
+        "ad-builder/assets/fonts/OFL-Oswald.txt",
     ):
         assert required in names
     assert not any("__pycache__" in n or n.endswith(".pyc") for n in names)
