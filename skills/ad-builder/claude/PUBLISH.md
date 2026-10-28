@@ -85,3 +85,7 @@ Add one row for each publish.
 | Date | Who | Commit | Where (org-wide or one account) | Check result |
 |---|---|---|---|---|
 | 2026-10-21 | Peter Rasmussen | `68d9a33` (v1; the skill files are unchanged through `481371e`) | To confirm | The operator ran requests in claude.ai and checked the 975x250 newsletter ad by eye. Byte sizes of the downloaded files not recorded. |
+| 2026-10-27 | Peter Rasmussen | `dc1f603` (1.2.0; `ad-builder.zip`, 1,007,455 bytes, sha256 `aa327023b81a70cedd163e7eb6896773d5f89fd6d8fd7656a0f8b2afc4059f1a`) | To confirm | The operator confirmed this publish when closing BBA1-4637 and BBA1-4638. Check result not recorded. |
+| 2026-10-27 | Peter Rasmussen | `d697f17` (1.3.0; `ad-builder-1.3.0.zip`, 1,008,237 bytes, sha256 `50433f51d4aaa16367738cc77095338eb128b20aa21deb2ffc4255807540ac0b`) | To confirm | A person made a set with the square logomark and checked that the logo shows with a margin of its black background, in all five sizes. This check closed BBA1-4713. Byte sizes of the downloaded files not recorded. |
+
+ChatGPT also runs 1.3.0. Its package, `banner-ad-builder-plugin-1.3.0-test.zip` (sha256 `75ac3868ab699b137c4d300958b696166467c9a629152df82d675ba28ddf94c4`), holds the same 16 skill files as the claude.ai zip, byte for byte. It adds a plugin manifest and icons that are not in this repo yet. The ChatGPT package layout and its publish guide are BBA1-4631.
