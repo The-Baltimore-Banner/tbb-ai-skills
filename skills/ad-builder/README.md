@@ -1,8 +1,8 @@
 # Ad Builder
 
 Status: version 1.3.0 is published on claude.ai (2026-10-27) and on ChatGPT.
-Both run the same skill files, from `d697f17`. The ChatGPT package layout is
-not in this repo yet (BBA1-4631).
+Both run the same skill files, from `d697f17`. ChatGPT gets them in a plugin,
+which `chatgpt/build_plugin.py` builds.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -83,6 +83,9 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 - [`claude/`](claude/) holds the claude.ai packaging: `build_zip.py` makes the
   upload zip, `PUBLISH.md` is the publish guide, and `sandbox_probe.py` reports
   what a claude.ai sandbox provides.
+- [`chatgpt/`](chatgpt/) holds the ChatGPT packaging: `build_plugin.py` makes the
+  plugin zip, with the same skill files as the claude.ai zip, and `PUBLISH.md`
+  is the publish guide.
 
 ## Requirements
 
@@ -101,6 +104,7 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 | claude.ai sandbox probe | 2026-10-20 | Python 3.12.3, Pillow 12.1.1, PNG/JPEG/WebP saving, FreeType. Skill folders under `/mnt/skills` are read-only; `/tmp` and `/mnt/user-data/outputs` are writable. Uploads land in `/mnt/user-data/uploads`. |
 | claude.ai (v1) | 2026-10-21 | Published. The operator ran requests in claude.ai; a person checked the 975x250 newsletter ad by eye. No seller has made a real set yet. |
 | claude.ai (1.3.0) | 2026-10-27 | Published from `d697f17`. A person made a set with the square logomark and checked that the logo keeps a margin of its background in all five sizes. No seller has made a real set yet. |
+| ChatGPT sandbox probe | 2026-10-27 | Python 3.12.14, Pillow 12.3.0, PNG and JPEG saving, FreeType. The working folder is writable. There is no `/mnt`, and the network is blocked. A search of the usual folders did not find the skill files, but the script ran and loaded the bundled fonts. |
 | ChatGPT (1.3.0) | by 2026-10-28 | Published. The skill files are the same as in the claude.ai 1.3.0 zip, byte for byte. A set in the serif font style was made on ChatGPT; which package made it is not recorded. The serif fonts are in 1.3.0. |
 
 ## Known limits
@@ -116,6 +120,9 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   the assistant can save an image from the web into the claude.ai sandbox, and
   Enterprise organizations turn sandbox network access off by default. So the
   skill tells the seller where the logo is, and the seller uploads it.
+- **ChatGPT does not show the plugin icon.** The web upload ignores the icon
+  fields of the manifest, and shows "Developer" as the person who uploaded.
+  `chatgpt/PUBLISH.md` lists which fields it reads.
 - **SVG, PDF, and Illustrator logos do not work.** The seller must send a PNG or
   JPG.
 - **SharePoint is optional.** It works only when an Owner has added the
