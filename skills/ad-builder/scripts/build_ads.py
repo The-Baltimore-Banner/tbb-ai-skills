@@ -43,7 +43,7 @@ try:
 except ImportError:  # reported in plain words by check_environment()
     PIL = None
 
-RENDERER_VERSION = "1.3.0"
+RENDERER_VERSION = "1.3.1"
 MIN_PILLOW = (8, 2)
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -128,6 +128,23 @@ class EnvironmentProblem(AdProblem):
 # ---------------------------------------------------------------- environment
 
 
+def open_bundled_font(path, px):
+    """Open a font file from the skill package, or raise EnvironmentProblem in plain words.
+
+    truetype() does not fail on a missing path. It loads a system font with the
+    same file name if it finds one, so the file must be checked first.
+    """
+    try:
+        if not os.path.isfile(path):
+            raise OSError(path)
+        return ImageFont.truetype(path, px)
+    except Exception:  # OSError for a missing or bad file, ImportError when Pillow lacks FreeType
+        raise EnvironmentProblem(
+            f"The ad builder could not load its font file ({os.path.basename(path)}). "
+            "The skill package may be incomplete. No ads were made."
+        )
+
+
 def check_environment():
     """Return Pillow's version, or raise EnvironmentProblem in plain words."""
     if PIL is None:
@@ -143,14 +160,7 @@ def check_environment():
             f"builder needs version {MIN_PILLOW[0]}.{MIN_PILLOW[1]} or newer. No ads were made."
         )
     for path in FONT_FILES.values():
-        try:
-            ImageFont.truetype(path, 12)
-        except Exception:  # OSError for a bad file, ImportError when Pillow lacks FreeType
-            raise EnvironmentProblem(
-                "The ad builder could not load its font file "
-                f"({os.path.basename(path)}). The skill package may be incomplete. "
-                "No ads were made."
-            )
+        open_bundled_font(path, 12)
     try:
         for fmt in ("PNG", "JPEG"):
             Image.new("RGB", (8, 8), (255, 255, 255)).save(io.BytesIO(), fmt)
@@ -728,13 +738,7 @@ def resolve_fonts(request):
         entry = FONT_STYLES[style]
         paths = {w: os.path.join(FONT_DIR, entry[w]) for w in ("regular", "bold")}
         for path in paths.values():
-            try:
-                ImageFont.truetype(path, 12)
-            except Exception:
-                raise EnvironmentProblem(
-                    f"The ad builder could not load its font file ({os.path.basename(path)}). "
-                    "The skill package may be incomplete. No ads were made."
-                )
+            open_bundled_font(path, 12)
         facts = {
             "style": style,
             "family": entry["family"],
@@ -801,7 +805,10 @@ def get_font(weight, px):
     key, source = _active_fonts[weight]
     if (key, px) not in _font_cache:
         # A font in memory needs a new stream for each size.
-        _font_cache[key, px] = ImageFont.truetype(io.BytesIO(source) if isinstance(source, bytes) else source, px)
+        if isinstance(source, bytes):
+            _font_cache[key, px] = ImageFont.truetype(io.BytesIO(source), px)
+        else:
+            _font_cache[key, px] = open_bundled_font(source, px)
     return _font_cache[key, px]
 
 

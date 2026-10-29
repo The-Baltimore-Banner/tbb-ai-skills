@@ -925,6 +925,50 @@ def test_no_font_files_except_the_bundled_ones():
     assert found == bundled
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the decoy font folder uses Pillow's Linux search path")
+@pytest.mark.parametrize("style,weight", [(s, w) for s in sorted(build_ads.FONT_STYLES) for w in ("regular", "bold")])
+def test_missing_bundled_font_stops_instead_of_using_a_system_font(tmp_path, monkeypatch, style, weight):
+    """truetype() loads a system font with the same file name when the path is missing.
+
+    The test puts a decoy with that name in the only font folder Pillow searches,
+    so a build that skips the check would succeed with the decoy.
+    """
+    import shutil
+    from PIL import ImageFont
+
+    skill = tmp_path / "ad-builder"
+    shutil.copytree(SKILL, skill, ignore=shutil.ignore_patterns("claude", "chatgpt", "__pycache__"))
+    name = build_ads.FONT_STYLES[style][weight]
+    missing = skill / "assets" / "fonts" / name
+    missing.unlink()
+    decoy = tmp_path / "xdg" / "fonts" / name
+    decoy.parent.mkdir(parents=True)
+    shutil.copy(os.path.join(FONTS, name), decoy)
+    env = dict(os.environ, XDG_DATA_HOME=str(tmp_path / "xdg"), XDG_DATA_DIRS=str(tmp_path / "xdg"))
+
+    # Control: with this environment, Pillow finds the decoy for the missing path.
+    for key in ("XDG_DATA_HOME", "XDG_DATA_DIRS"):
+        monkeypatch.setenv(key, env[key])
+    assert ImageFont.truetype(str(missing), 12).path == str(decoy)
+
+    req = tmp_path / "req.json"
+    req.write_text(json.dumps({
+        "advertiser": "Acme",
+        "logo": None,
+        "font": {"style": style},
+        "copy": {"headline": {"text": "Hello Baltimore", "source": "supplied"}, "cta": {"text": "Visit", "source": "supplied"}},
+    }))
+    out = tmp_path / "out"
+    script = skill / "scripts" / "build_ads.py"
+    proc = subprocess.run([sys.executable, "-I", str(script), str(req), "--out", str(out)], capture_output=True, text=True, env=env)
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    result = json.loads(proc.stdout)
+    assert result["kind"] == "environment"
+    assert name in result["problem"]
+    assert "may be incomplete" in result["problem"]
+    assert not out.exists() or not any(out.rglob("*.*"))
+
+
 @pytest.mark.parametrize("style", sorted(build_ads.FONT_STYLES))
 @pytest.mark.parametrize("with_photo", [False, True])
 def test_each_built_in_style_builds_all_five_sizes_under_the_limit(tmp_path, style, with_photo):
