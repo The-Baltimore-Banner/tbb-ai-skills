@@ -12,17 +12,17 @@ AI tool they already work in. We run two platforms:
 
 - Claude (claude.ai), where the routine is a **skill**: a folder with a
   `SKILL.md` instructions file, plus scripts and reference files.
-- ChatGPT Enterprise, where the routine is a **custom GPT**: instructions,
-  knowledge files, and capabilities such as code interpreter, configured in the
-  GPT builder.
+- ChatGPT Enterprise, where the routine is a **skill in a plugin**: the same
+  skill folder, with a plugin manifest, uploaded on the Plugins page. We do not
+  make custom GPTs, because OpenAI is retiring them.
 
 This repo uses "skill" for both. The first skill is Ad Builder (Story
 BBA1-4629), for the sales team.
 
 It is responsible for:
 - the shared instructions, reference material, and scripts of each skill
-- the per-platform packaging of each skill, including the exact configuration
-  of each custom GPT, so that a deployed GPT can be rebuilt from this repo
+- the per-platform packaging of each skill, so that a published version can be
+  rebuilt from this repo
 - tests for the shared scripts
 - short guides that tell the operator how to publish each skill
 
@@ -102,12 +102,12 @@ Repo-specific rules:
   `claude/` and `chatgpt/` folders hold packaging only. If a platform needs
   different behavior, say so in the shared files. Do not fork the logic per
   platform, because the two versions then drift apart.
-- **Keep `chatgpt/` identical to the deployed GPT.** A custom GPT exists only in
-  the GPT builder. If the deployed GPT and this repo differ, this repo is no
-  longer a way to rebuild it. Record every field that the builder holds:
-  name, description, instructions, conversation starters, knowledge files,
-  capabilities, actions, and sharing. Record each publish in the skill's
-  `chatgpt/` guide, with the date, the person who published, and the commit.
+- **Build every upload from this repo.** Each platform folder has a build
+  script that makes the upload zip from the shared files. Do not change a
+  published skill or plugin by hand in the platform, because then this repo is
+  no longer a way to rebuild it. Record each publish in the publish guide of
+  that platform folder, with the date, the person who published, the commit,
+  and the sha256 of the zip.
 - **A merge to `main` deploys nothing.** This repo has no workflows that publish.
   The operator publishes a skill to claude.ai or to the ChatGPT Enterprise
   workspace by hand. Do not publish, share, or change a live skill or GPT
@@ -136,16 +136,16 @@ Repo-specific rules:
     Every file here needs a license that allows redistribution, recorded next
     to it.
   - `claude/`: packaging and the publish guide for claude.ai.
-  - `chatgpt/`: the exact GPT configuration and the publish guide for ChatGPT
-    Enterprise.
+  - `chatgpt/`: packaging (the plugin build and its icons) and the publish
+    guide for ChatGPT Enterprise.
 - `tests/`: tests for the shared scripts.
 
 A skill that is only planned can have a `README.md` and nothing else.
 
 ## Architecture Defaults
 - Shared scripts are Python, because both platforms can run Python in a code
-  sandbox. On ChatGPT, that needs the code interpreter capability, and the
-  scripts reach the GPT as knowledge files.
+  sandbox. On ChatGPT, the scripts run in the code sandbox of the plugin's
+  skill.
 - **That one script set runs on both platforms is the intended design, not a
   proven fact.** The first skill on each platform must prove it. Until then,
   each skill's `README.md` says on which platforms its scripts have actually
@@ -183,8 +183,8 @@ Repo-specific verification:
 - A local test run proves the script. It does not prove the skill in a
   platform. Say which platform, if any, you ran the skill in. Do not claim a
   skill works on a platform where nobody ran it.
-- A change to `SKILL.md` or to `chatgpt/` has no automated test. Say what you
-  checked by hand.
+- A change to `SKILL.md`, or to how a platform shows a skill (names,
+  descriptions, icons), has no automated test. Say what you checked by hand.
 
 ## Session Discipline
 - Small tasks should use one agent.

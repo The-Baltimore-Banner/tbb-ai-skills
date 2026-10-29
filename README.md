@@ -9,7 +9,7 @@ We run two platforms, and each calls these routines by a different name:
 | Platform | What it is called | What it is |
 |---|---|---|
 | Claude (claude.ai) | skill | A folder with a `SKILL.md` instructions file, plus the scripts and reference files it needs. |
-| ChatGPT Enterprise | custom GPT | Instructions, knowledge files, and capabilities such as code interpreter, configured in the GPT builder. |
+| ChatGPT Enterprise | skill, in a plugin | The same skill folder, with a plugin manifest. It is uploaded on the Plugins page. OpenAI is retiring custom GPTs, so we do not make them. |
 
 This repo uses "skill" for both.
 
@@ -28,19 +28,19 @@ skills/
     scripts/        shared code, run in the platform's sandbox (both run Python)
     assets/         shared files the scripts need, such as fonts (optional)
     claude/         how it is packaged and shared on claude.ai
-    chatgpt/        the exact GPT configuration, and a short guide to publishing it
+    chatgpt/        how it is packaged as a plugin and shared on ChatGPT
 tests/              checks on the shared scripts
 ```
 
-A custom GPT exists only in the GPT builder's web form, so `chatgpt/` keeps its
-exact configuration. That way, the deployed GPT can always be rebuilt from this
+Each platform folder has a build script that makes the upload zip from the
+shared files. That way, a published version can always be rebuilt from this
 repo.
 
 ## Skills
 
 | Skill | Status | For | Ticket |
 |---|---|---|---|
-| [Ad Builder](skills/ad-builder/) | Claude version built, not yet published | Sales | BBA1-4629 |
+| [Ad Builder](skills/ad-builder/) | 1.3.0 published on claude.ai and ChatGPT | Sales | BBA1-4629 |
 
 ## Run the tests
 
