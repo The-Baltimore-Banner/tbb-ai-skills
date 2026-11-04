@@ -65,8 +65,14 @@ distribution. Check which is true on your admin page:
 3. Select `out/ad-builder.zip`.
 4. Make sure that the skill is on.
 
-To update an earlier version, remove the old skill first, and then upload the
-new zip.
+To update an earlier version, open the skill and use **Replace**, and then
+upload the new zip. This worked for 1.3.1 on 2026-11-04, and the skill kept its
+place.
+
+Upload the claude.ai zip, `ad-builder*.zip`. Do not upload the ChatGPT plugin
+zip, `banner-ad-builder-*.zip`. Its `SKILL.md` is one folder deeper, and
+claude.ai refuses it: "SKILL.md file must be in the top-level folder, not nested
+deeper".
 
 ## 5. Check it
 
@@ -87,5 +93,6 @@ Add one row for each publish.
 | 2026-10-21 | Peter Rasmussen | `68d9a33` (v1; the skill files are unchanged through `481371e`) | To confirm | The operator ran requests in claude.ai and checked the 975x250 newsletter ad by eye. Byte sizes of the downloaded files not recorded. |
 | 2026-10-27 | Peter Rasmussen | `dc1f603` (1.2.0; `ad-builder.zip`, 1,007,455 bytes, sha256 `aa327023b81a70cedd163e7eb6896773d5f89fd6d8fd7656a0f8b2afc4059f1a`) | To confirm | The operator confirmed this publish when closing BBA1-4637 and BBA1-4638. Check result not recorded. |
 | 2026-10-27 | Peter Rasmussen | `d697f17` (1.3.0; `ad-builder-1.3.0.zip`, 1,008,237 bytes, sha256 `50433f51d4aaa16367738cc77095338eb128b20aa21deb2ffc4255807540ac0b`) | Org-wide: shared with the whole claude.ai organization (the operator confirmed on 2026-10-29) | A person made a set with the square logomark and checked that the logo shows with a margin of its black background, in all five sizes. This check closed BBA1-4713. Byte sizes of the downloaded files not recorded. |
+| 2026-11-04 | Peter Rasmussen | `cddcb75` (1.3.1; the skill files are unchanged through `86ce17e`; `ad-builder-1.3.1.zip`, 1,008,332 bytes, sha256 `ea3ed6579e388a0ccd105f27765dff248bc655db1b7a035d1e1ce247c09ec8a3`) | Replaced the 1.3.0 skill in place, which was shared with the whole organization | The upload worked. The operator waived the check-set images on 2026-11-04. |
 
-ChatGPT also runs 1.3.0. Its package, `banner-ad-builder-plugin-1.3.0-test.zip` (sha256 `75ac3868ab699b137c4d300958b696166467c9a629152df82d675ba28ddf94c4`), holds the same 16 skill files as the claude.ai zip, byte for byte. It adds a plugin manifest and icons that are not in this repo yet. The ChatGPT package layout and its publish guide are BBA1-4631.
+ChatGPT runs 1.3.1 from the same skill files (see `chatgpt/PUBLISH.md`). Before that, it ran 1.3.0. Its 1.3.0 package, `banner-ad-builder-plugin-1.3.0-test.zip` (sha256 `75ac3868ab699b137c4d300958b696166467c9a629152df82d675ba28ddf94c4`), holds the same 16 skill files as the claude.ai zip, byte for byte. It adds a plugin manifest and icons that are not in this repo yet. The ChatGPT package layout and its publish guide are BBA1-4631.
