@@ -1,9 +1,8 @@
 # Ad Builder
 
-Status: version 1.3.1 (from `cddcb75`) is published on ChatGPT (2026-11-04).
-claude.ai runs 1.3.0 (from `d697f17`, 2026-10-27) until 1.3.1 is published
-there. ChatGPT gets the skill files in a plugin, which `chatgpt/build_plugin.py`
-builds.
+Status: version 1.3.1 is published on claude.ai and on ChatGPT (2026-11-04).
+Both run the same skill files, from `cddcb75`. ChatGPT gets them in a plugin,
+which `chatgpt/build_plugin.py` builds.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -110,6 +109,7 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 | Local (Python 3.12.3, Pillow 13.0.0) at 1.3.1 | 2026-10-29 | Tests pass (218). |
 | Local (Python 3.9.25, Pillow 8.2.0) at 1.3.1 | 2026-10-29 | Tests pass (218). |
 | ChatGPT (1.3.1) | 2026-11-04 | Published from `cddcb75` as a new plugin (see `chatgpt/PUBLISH.md`, step 2). The upload worked. Check set: to confirm. |
+| claude.ai (1.3.1) | 2026-11-04 | Published from `cddcb75`; the 1.3.0 skill was replaced in place. The upload worked. |
 
 ## Known limits
 
