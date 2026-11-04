@@ -1,8 +1,9 @@
 # Ad Builder
 
-Status: version 1.3.0 is published on claude.ai (2026-10-27) and on ChatGPT.
-Both run the same skill files, from `d697f17`. ChatGPT gets them in a plugin,
-which `chatgpt/build_plugin.py` builds.
+Status: version 1.3.1 (from `cddcb75`) is published on ChatGPT (2026-11-04).
+claude.ai runs 1.3.0 (from `d697f17`, 2026-10-27) until 1.3.1 is published
+there. ChatGPT gets the skill files in a plugin, which `chatgpt/build_plugin.py`
+builds.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -106,6 +107,9 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 | claude.ai (1.3.0) | 2026-10-27 | Published from `d697f17`. A person made a set with the square logomark and checked that the logo keeps a margin of its background in all five sizes. No seller has made a real set yet. |
 | ChatGPT sandbox probe | 2026-10-27 | Python 3.12.14, Pillow 12.3.0, PNG and JPEG saving, FreeType. The working folder is writable. There is no `/mnt`, and the network is blocked. A search of the usual folders did not find the skill files, but the script ran and loaded the bundled fonts. |
 | ChatGPT (1.3.0) | by 2026-10-28 | Published. The skill files are the same as in the claude.ai 1.3.0 zip, byte for byte. A set in the serif font style was made on ChatGPT; which package made it is not recorded. The serif fonts are in 1.3.0. |
+| Local (Python 3.12.3, Pillow 13.0.0) at 1.3.1 | 2026-10-29 | Tests pass (218). |
+| Local (Python 3.9.25, Pillow 8.2.0) at 1.3.1 | 2026-10-29 | Tests pass (218). |
+| ChatGPT (1.3.1) | 2026-11-04 | Published from `cddcb75` as a new plugin (see `chatgpt/PUBLISH.md`, step 2). The upload worked. Check set: to confirm. |
 
 ## Known limits
 

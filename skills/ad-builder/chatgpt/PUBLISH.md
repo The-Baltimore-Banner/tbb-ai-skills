@@ -32,18 +32,27 @@ Record the sha256 of the zip (`sha256sum out/banner-ad-builder-<version>.zip`).
 ## 2. Upload the plugin
 
 1. In ChatGPT, open **Customize** > **Plugins**.
-2. Upload `out/banner-ad-builder-<version>.zip`.
+2. Open the **Ad Builder** plugin, and use **Upload new version** to upload
+   `out/banner-ad-builder-<version>.zip`.
 3. Open the plugin page, and make sure that it shows the name **Ad Builder**
    and the new version.
 
 Do not change the plugin name, `banner-ad-builder`. The build and its tests keep
-it fixed. We have not tested what ChatGPT does with a new name, and it can
-install a second plugin next to the first.
+it fixed. ChatGPT keeps the name that a plugin had on its first upload, and
+**Upload new version** refuses a zip with a different name: "Plugin upload name
+must match the existing plugin". The name of the zip file does not matter.
 
-How ChatGPT updates a plugin that is already installed is not recorded yet.
-Write down what you did in the publish log below. Remove test plugins (for
-example, "Ad Builder Test") when you no longer need them, so that sellers do
-not pick the wrong one.
+This happened on 2026-11-04. ChatGPT reported that the plugin then in use had
+the stored name `ad-builder-chatgpt-test`. That is the file name of a zip with
+no plugin manifest that was uploaded on 2026-10-27, so ChatGPT probably named
+the plugin after that file. Which zip gave that plugin its 1.3.0 files is not
+recorded. The plugin could not take a zip named `banner-ad-builder`, so 1.3.1
+was uploaded as a new plugin.
+
+If you must make the plugin again, remove the old plugin first, upload the zip
+as a new plugin, and share it again. Sharing does not carry over to a new
+plugin. Remove test plugins when you no longer need them, so that sellers do not
+pick the wrong one.
 
 ## 3. Check it
 
@@ -84,4 +93,5 @@ Add one row for each publish.
 
 | Date | Who | Commit | Zip | Where (workspace or one account) | Check result |
 |---|---|---|---|---|---|
-| by 2026-10-28 | Peter Rasmussen | Skill files from `d697f17` (1.3.0), built before this guide existed | `banner-ad-builder-plugin-1.3.0-test.zip`, sha256 `75ac3868ab699b137c4d300958b696166467c9a629152df82d675ba28ddf94c4` | Shared by link. The operator shared it with a designer and with the CTO (the operator confirmed on 2026-10-29). | The plugin page shows the manifest fields above. `build_plugin.py` rebuilds the same 20 files, byte for byte. A set in the serif font style was made on ChatGPT; which package made it is not recorded. The operator made a real ad set with this 1.3.0 plugin, and sales gave it to a client (the operator reported on 2026-10-29). |
+| by 2026-10-28 | Peter Rasmussen | Skill files from `d697f17` (1.3.0), built before this guide existed. On 2026-11-04, ChatGPT reported that the plugin in use had the stored name `ad-builder-chatgpt-test` (see step 2). | `banner-ad-builder-plugin-1.3.0-test.zip`, sha256 `75ac3868ab699b137c4d300958b696166467c9a629152df82d675ba28ddf94c4` | Shared by link. The operator shared it with a designer and with the CTO (the operator confirmed on 2026-10-29). | The plugin page shows the manifest fields above. `build_plugin.py` rebuilds the same 20 files, byte for byte. A set in the serif font style was made on ChatGPT; which package made it is not recorded. The operator made a real ad set with this 1.3.0 plugin, and sales gave it to a client (the operator reported on 2026-10-29). |
+| 2026-11-04 | Peter Rasmussen | `cddcb75` (1.3.1) | `banner-ad-builder-1.3.1.zip`, 1,114,752 bytes, sha256 `5925f1e3d0c5f9cb1b34c00eca47d1494a483d58dfb033d5c3b12c894ffdac11` | To confirm | Uploaded as a new plugin, because the 1.3.0 plugin had a different stored name (see step 2). The upload worked. Check set: to confirm. |

@@ -40,7 +40,7 @@ repo.
 
 | Skill | Status | For | Ticket |
 |---|---|---|---|
-| [Ad Builder](skills/ad-builder/) | 1.3.0 published on claude.ai and ChatGPT | Sales | BBA1-4629 |
+| [Ad Builder](skills/ad-builder/) | 1.3.1 published on ChatGPT; 1.3.0 on claude.ai | Sales | BBA1-4629 |
 
 ## Run the tests
 
