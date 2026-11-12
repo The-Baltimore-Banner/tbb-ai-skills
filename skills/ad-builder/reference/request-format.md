@@ -39,10 +39,10 @@ fields that are not listed here.
 |---|---|---|
 | `advertiser` | yes | The advertiser's name. When there is no logo, the ads show this name in its place. |
 | `logo` | no | The logo file. Use `null` when there is no file. |
-| `logo.path` | yes, with `logo` | The path to the file in the workspace. PNG, JPG, WebP, GIF (still), BMP, and TIFF work. AVIF works when the workspace's Pillow can read it; if it cannot, the script says so by name. SVG, PDF, and EPS do not work. |
+| `logo.path` | yes, with `logo` | The path to the file in the workspace. PNG, JPG, WebP, GIF (still), BMP, and TIFF work. AVIF works when the workspace's Pillow can read it; if it cannot, the script says so by name. SVG and SVGZ work for the logo (see "An SVG logo"). PDF and EPS do not work. |
 | `logo.url` | yes, when `logo.source` is `found` | The web address of the image file that the assistant got, for example `https://www.example.com/images/logo.png`. It must start with `http://` or `https://`. It goes into the provenance and the manifest. It is optional for a `supplied` logo. |
 | `photo` | no | One photo, for example a product, a storefront, or an event. Omit it or use `null` when there is no photo. |
-| `photo.path` | yes, with `photo` | The path to the file in the workspace. The same file types work as for the logo. |
+| `photo.path` | yes, with `photo` | The path to the file in the workspace. The same file types work as for the logo, except SVG. |
 | `photo.source` | yes, with `photo` | Always `supplied`. The script accepts only a photo that the seller uploads. |
 | `photo.url` | no | The web address that the photo came from, if the seller knows it. It goes into the provenance and the manifest. |
 | `photo.focus` | no | The part of the photo to keep when the script crops it: `center` (the default), `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, or `bottom-right`. |
@@ -74,6 +74,29 @@ which part of the photo stays in view.
 
 The script output tells you, for each size, whether the photo is in the ad
 (`"photo"`: `shown`, `no room`, or `tight`).
+
+## An SVG logo
+
+The script draws an SVG logo itself, 1200 pixels on its longer side, and then
+uses it as it uses a PNG logo. It needs no other software. The output
+`provenance.logo` and the manifest record `"format": "SVG"` and the drawn size
+(`rasterized_pixels`).
+
+The script draws paths, rectangles, circles, ellipses, lines, polylines, and
+polygons, with solid fills and strokes, opacity, transforms, `<style>` rules
+that use one class, id, or element name, and clip paths made of shapes.
+
+The script refuses an SVG, with a message that names the reason, when it has
+any of these:
+
+- text stored as letters, not as shapes (the font can be missing)
+- a color gradient, a pattern, a filter, a mask, dashed lines, or line markers
+- an embedded picture, a reused shape (`use`), or a link to another file
+- XML entities other than plain text, for safety
+- too many parts, too much detail, or no size
+
+The script never fetches anything that an SVG points to. An SVG photo is
+refused, because an SVG is a drawing, not a photo.
 
 ## The font
 
