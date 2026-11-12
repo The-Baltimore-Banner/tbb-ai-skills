@@ -14,20 +14,40 @@ Jira: Story BBA1-4629, under the AI Tooling for Sales epic (BBA1-4428).
 - Font choice (built-in styles and uploaded fonts): BBA1-4637
 - Optional seller-uploaded photo: BBA1-4638
 - Logo border when the logo background differs from the ad: BBA1-4713
+- Logo and photo from the advertiser's website: BBA1-4923
 
 ## Inputs
 
-- **Advertiser logo:** the seller uploads it. The skill can find the logo on the
-  advertiser's website and tell the seller where it is, but the seller must
-  upload the file (see "Known limits"). With no logo, the ads show the
-  advertiser's name in its place. If the logo sits on a solid color that is
+- **Advertiser logo:** the seller uploads it, or the assistant gets it from the
+  advertiser's own website (see "Images from the advertiser's website"). With
+  no logo, the ads show the advertiser's name in its place. If the logo sits on a solid color that is
   different from the ad background, for example a white mark on a black square,
   the ads show the logo with a border of that color. The script does not remove
   or change a logo's background.
+- **Photo (optional):** the seller uploads it, or the assistant gets it from the
+  advertiser's own website.
 - **Ad copy:** the seller supplies it, the client supplies it, or the skill
   drafts it. The seller approves drafted copy before the skill builds the ads.
 - **Article context:** an indexed set of articles in SharePoint, through the
   Microsoft 365 connector, when it is set up.
+
+## Images from the advertiser's website
+
+Decision (BBA1-4923): the assistant may use a logo and a photo from the
+advertiser's own website, when the seller confirms that the image is from that
+website or that the advertiser approved its use. Decided by the operator,
+Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
+
+- The assistant uses only the advertiser's own website. It does not use image
+  search results or other sites.
+- The request records the web address of each image (`url`) and the seller's
+  answer (`rights`). The script refuses a found image without them. Both go
+  into `provenance` in the output and into `manifest.json`.
+- The script never makes or edits an image. The assistant gives it the file as
+  the website serves it.
+- Whether the assistant can save a website image into its workspace depends on
+  the platform and the workspace settings. See "Where it has run". When it
+  cannot, the skill tells the seller to save the image and upload it.
 
 ## Output
 
@@ -120,10 +140,14 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   this organization's allowlist includes it. Other organizations may block it.
   The skill does not use the network.
 
-- **A found logo must be uploaded by the seller.** Nothing documented shows that
-  the assistant can save an image from the web into the claude.ai sandbox, and
-  Enterprise organizations turn sandbox network access off by default. So the
-  skill tells the seller where the logo is, and the seller uploads it.
+- **A website image may still need an upload.** The ChatGPT probe of
+  2026-10-27 found the sandbox network blocked, and Enterprise organizations on
+  claude.ai turn sandbox network access off by default. If the assistant cannot
+  save the image into its workspace, the seller saves it and uploads it. The
+  BBA1-4923 probe records what each platform can do.
+- **AVIF works only where Pillow reads it.** The Pillow 12 wheels from PyPI read
+  AVIF. Pillow 8.2 does not, and the script then names the format in its
+  message. The sandbox builds are not yet probed for AVIF.
 - **ChatGPT does not show the plugin icon.** The web upload ignores the icon
   fields of the manifest, and shows "Developer" as the person who uploaded.
   `chatgpt/PUBLISH.md` lists which fields it reads.

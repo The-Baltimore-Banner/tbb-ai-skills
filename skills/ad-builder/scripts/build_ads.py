@@ -61,6 +61,14 @@ FONT_STYLES = {
     "condensed": {"family": "Oswald", "regular": "Oswald-Regular.ttf", "bold": "Oswald-Bold.ttf", "license_file": "OFL-Oswald.txt"},
 }
 DEFAULT_STYLE = "sans"
+# The seller's answer when asked about the right to use an image that the assistant
+# got from the web (BBA1-4923). The operator decided on 2026-11-12 that the assistant
+# may use a logo or a photo from the advertiser's own website when the seller confirms.
+IMAGE_RIGHTS = {
+    "advertiser_site": "the seller confirmed that the image is from the advertiser's own website",
+    "advertiser_approved": "the seller confirmed that the advertiser approved its use",
+}
+
 # The seller's answer when asked about the license of an uploaded font.
 FONT_LICENSES = {
     "client": "the client supplied the font",
@@ -214,6 +222,22 @@ def _source(obj, field, allowed=SOURCES, detail_for_found=True):
     return source, " ".join(detail.split())
 
 
+def _image_rights(obj, field, source):
+    """The seller's answer on the right to use an image. Required when the assistant found it."""
+    rights = obj.get("rights")
+    if rights is None:
+        if source == "found":
+            raise InputProblem(
+                f"The {field} came from the web, so the seller must confirm that it is from the "
+                f"advertiser's own website, or that the advertiser approved it. Set rights to one of: "
+                f"{', '.join(IMAGE_RIGHTS)}."
+            )
+        return None
+    if rights not in IMAGE_RIGHTS:
+        raise InputProblem(f"The {field} rights must be one of: {', '.join(IMAGE_RIGHTS)}.")
+    return rights
+
+
 def _image_url(obj, field, source):
     """The web address an image came from. Required when the assistant found the image."""
     url = obj.get("url")
@@ -272,31 +296,33 @@ def normalize_request(raw):
     if logo is None:
         request["logo"] = None
     else:
-        _check_keys(logo, ("path", "source", "detail", "url"), "logo")
+        _check_keys(logo, ("path", "source", "detail", "url", "rights"), "logo")
         if not isinstance(logo.get("path"), str) or not logo["path"].strip():
             raise InputProblem("The logo needs a file path.")
         source, detail = _source(logo, "logo", ("supplied", "found"), detail_for_found=False)
         url = _image_url(logo, "logo", source)
-        request["logo"] = {"path": logo["path"], "source": source, "detail": detail, "url": url}
+        rights = _image_rights(logo, "logo", source)
+        request["logo"] = {"path": logo["path"], "source": source, "detail": detail, "url": url, "rights": rights}
 
     photo = raw.get("photo")
     if photo is None:
         request["photo"] = None
     else:
-        _check_keys(photo, ("path", "source", "detail", "focus", "url"), "photo")
+        _check_keys(photo, ("path", "source", "detail", "focus", "url", "rights"), "photo")
         if not isinstance(photo.get("path"), str) or not photo["path"].strip():
             raise InputProblem("The photo needs a file path.")
-        if photo.get("source") != "supplied":
+        if photo.get("source") not in ("supplied", "found"):
             raise InputProblem(
-                "The ad builder uses only a photo that the seller uploads. It does not use "
-                "photos found on the web or made by AI."
+                "The ad builder uses only a photo that the seller uploads, or a photo from the "
+                "advertiser's own website. It does not use photos made by AI."
             )
-        _, detail = _source(photo, "photo", ("supplied",))
+        source, detail = _source(photo, "photo", ("supplied", "found"), detail_for_found=False)
         focus = photo.get("focus", "center")
         if focus not in FOCUS_POINTS:
             raise InputProblem(f"The photo focus must be one of: {', '.join(FOCUS_POINTS)}.")
-        url = _image_url(photo, "photo", "supplied")
-        request["photo"] = {"path": photo["path"], "source": "supplied", "detail": detail, "focus": focus, "url": url}
+        url = _image_url(photo, "photo", source)
+        rights = _image_rights(photo, "photo", source)
+        request["photo"] = {"path": photo["path"], "source": source, "detail": detail, "focus": focus, "url": url, "rights": rights}
 
     request["font"] = normalize_font(raw.get("font"))
 
@@ -551,9 +577,9 @@ def same_color(a, b):
 # ---------------------------------------------------------------- photo
 
 
-def load_photo(path):
-    """Open and check the seller's photo. Returns (RGBA image, facts about it)."""
-    image, facts = open_image(path, "photo")
+def load_photo(path, found=False):
+    """Open and check the photo. Returns (RGBA image, facts about it)."""
+    image, facts = open_image(path, "photo", found)
     if image.getchannel("A").getextrema()[1] < 16:
         raise InputProblem("The photo file is empty (fully transparent). Send another file.")
     return image, facts
@@ -1249,7 +1275,7 @@ def build(request, out_dir, spec=None):
         logo, logo_facts, framed = load_logo(request["logo"]["path"], request["logo"].get("source") == "found")
     photo, photo_facts = (None, None)
     if request.get("photo") is not None:
-        photo, photo_facts = load_photo(request["photo"]["path"])
+        photo, photo_facts = load_photo(request["photo"]["path"], request["photo"].get("source") == "found")
     # The accent comes from the trimmed mark, before any frame is added.
     style = build_style(request, spec, logo, logo_facts)
     # A logo on a backdrop that differs from the ad keeps a margin of that backdrop,
@@ -1323,13 +1349,20 @@ def build(request, out_dir, spec=None):
             provenance["logo"] = {"source": request["logo"]["source"], "detail": logo_detail}
             if request["logo"].get("url"):
                 provenance["logo"]["url"] = request["logo"]["url"]
+            if request["logo"].get("rights"):
+                provenance["logo"]["rights"] = IMAGE_RIGHTS[request["logo"]["rights"]]
         else:
             provenance["logo"] = {"source": "none", "detail": "advertiser name shown in place of a logo"}
         provenance["colors"] = {"source": style["source"], "detail": style["detail"]}
         if request.get("photo") is not None:
-            provenance["photo"] = {"source": "supplied", "detail": request["photo"]["detail"] or "uploaded by the seller"}
-            if request["photo"].get("url"):
-                provenance["photo"]["url"] = request["photo"]["url"]
+            photo_req = request["photo"]
+            photo_source = photo_req.get("source", "supplied")
+            photo_detail = photo_req["detail"] or ("from the web" if photo_source == "found" else "uploaded by the seller")
+            provenance["photo"] = {"source": photo_source, "detail": photo_detail}
+            if photo_req.get("url"):
+                provenance["photo"]["url"] = photo_req["url"]
+            if photo_req.get("rights"):
+                provenance["photo"]["rights"] = IMAGE_RIGHTS[photo_req["rights"]]
         if request.get("font") is not None:
             facts = fonts["facts"]
             if facts["source"] == "built-in":

@@ -33,11 +33,9 @@ You need four things. Ask only for what is missing. Ask for all of the missing
 items in one message.
 
 1. **The advertiser's name.**
-2. **The logo.** Ask the seller to upload it, as a PNG or JPG if they can.
-   - If they do not have it, you can look for the advertiser's website and tell
-     them where the logo is. They save it and upload it. You cannot download it
-     yourself.
-   - If the logo is an SVG, PDF, or Illustrator file, ask for a PNG or JPG.
+2. **The logo.** The seller can upload it, or ask you to get it from the
+   advertiser's website. See "Images from the advertiser's website" below.
+   - If the logo is a PDF or Illustrator file, ask for a PNG or JPG.
    - If there is no logo, the ads can show the advertiser's name in its place.
      Tell the seller this before you build.
 3. **The message.** Ask what the ad is about: the offer, the event, or the
@@ -52,16 +50,47 @@ white background and takes the accent color from the logo.
 The ads can show one photo, for example a product, a storefront, or an event.
 Tell the seller that they can upload one. Do not ask again if they say no.
 
-- Use only a photo that the seller uploads. Do not make a photo with AI, do not
-  draw one with code, and do not use a photo from the web. You cannot confirm
-  the right to use a web photo, and you cannot download it.
-- Give the uploaded file to the script as it is. Do not crop, resize, or edit
-  it yourself. The script crops it to fit each size.
+- Use only a photo that the seller uploads, or a photo from the advertiser's
+  own website (see below). Do not make a photo with AI, and do not draw one
+  with code.
+- Give the file to the script as it is. Do not crop, resize, or edit it
+  yourself. The script crops it to fit each size.
 - If the main subject is not in the middle of the photo, ask which part to keep,
   for example "the left side". Set `focus` from the answer. The default is the
   center.
 - The smallest size (320x50) never shows the photo. The 728x90 drops it when
   the text needs the room. Tell the seller this before you build.
+
+### Images from the advertiser's website
+
+The seller can ask you to get the logo, a photo, or both from the advertiser's
+website. The operator decided this on 2026-11-12 (BBA1-4923).
+
+- Use only the advertiser's own website. Do not use image search results,
+  social media, news sites, stock photo sites, or any other site.
+- Get the image file itself, in the form that the website serves it. Do not
+  take a screenshot, and do not make, redraw, or edit the image.
+- Prefer the logo in the page header. Do not use the site icon (favicon) or a
+  social media preview image as the logo.
+
+**Before you use an image from the website, show the seller the web address
+of the image and ask: "Is this image from the advertiser's own website, or has
+the advertiser approved its use?"** Set `rights` from the answer:
+`advertiser_site` or `advertiser_approved`. If the seller is not sure, do not
+use the image. Ask them to upload one.
+
+To get the image into your workspace:
+
+1. Save the image file into your work folder, if your tools let you.
+2. Write `"source": "found"`, the web address of the image file in `url`, and
+   the seller's answer in `rights`. See `reference/request-format.md`.
+3. If you cannot save the file into the workspace, tell the seller in plain
+   words: "I can see the image on the website, but I cannot save it into this
+   chat. Save it from <web address> and upload it here." Do not try another
+   way to get the file.
+
+If the script cannot use the file, the message says so. Pass the message on
+to the seller.
 
 ### The font (optional)
 
@@ -129,8 +158,8 @@ If you write copy:
   website, or Banner articles.
 - Do not use emoji. The ad font cannot draw them.
 
-**Before you build, show the seller the copy you wrote, and the logo source if
-you found it, and get a yes.** Copy you wrote goes to a client under The
+**Before you build, show the seller the copy you wrote, and the web address of
+each image you got from the website, and get a yes.** Copy you wrote goes to a client under The
 Banner's name, so a person must approve it.
 
 ## 3. Build the ads
@@ -186,8 +215,10 @@ When the script prints `"ok": true`:
 3. Say where each input came from, from `provenance` in the output. For example:
    "You gave me the logo. I wrote the headline and the call to action. The body
    copy is from the client's brief."
-   If there is a photo, say that the seller supplied it, and say which sizes
-   show it, from `"photo"` in each file of the output.
+   If there is a photo, say where it came from, and say which sizes show it,
+   from `"photo"` in each file of the output.
+   For each image from the website, give its web address and the seller's
+   answer on the right to use it, from `url` and `rights` in `provenance`.
    If there is a font in `provenance`, name it. For an uploaded font, say that
    the seller confirmed the license, from `provenance.font.license`.
 4. Pass on each item in `warnings` in plain words.

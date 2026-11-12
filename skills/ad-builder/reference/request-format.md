@@ -41,10 +41,12 @@ fields that are not listed here.
 | `logo` | no | The logo file. Use `null` when there is no file. |
 | `logo.path` | yes, with `logo` | The path to the file in the workspace. PNG, JPG, WebP, GIF (still), BMP, and TIFF work. AVIF works when the workspace's Pillow can read it; if it cannot, the script says so by name. SVG, PDF, and EPS do not work. |
 | `logo.url` | yes, when `logo.source` is `found` | The web address of the image file that the assistant got, for example `https://www.example.com/images/logo.png`. It must start with `http://` or `https://`. It goes into the provenance and the manifest. It is optional for a `supplied` logo. |
+| `logo.rights` | yes, when `logo.source` is `found` | The seller's answer on the right to use the image: `advertiser_site` (it is from the advertiser's own website) or `advertiser_approved` (the advertiser approved its use). It goes into the provenance. |
 | `photo` | no | One photo, for example a product, a storefront, or an event. Omit it or use `null` when there is no photo. |
 | `photo.path` | yes, with `photo` | The path to the file in the workspace. The same file types work as for the logo. |
-| `photo.source` | yes, with `photo` | Always `supplied`. The script accepts only a photo that the seller uploads. |
-| `photo.url` | no | The web address that the photo came from, if the seller knows it. It goes into the provenance and the manifest. |
+| `photo.source` | yes, with `photo` | `supplied` (the seller uploaded it) or `found` (the assistant got it from the advertiser's own website). The script does not accept a photo made by AI. |
+| `photo.url` | yes, when `photo.source` is `found` | The web address of the image file. It goes into the provenance and the manifest. It is optional for a `supplied` photo. |
+| `photo.rights` | yes, when `photo.source` is `found` | The seller's answer, as for `logo.rights`. |
 | `photo.focus` | no | The part of the photo to keep when the script crops it: `center` (the default), `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, or `bottom-right`. |
 | `font` | no | A built-in style or an uploaded font. Omit it or use `null` for the default, Liberation Sans. See "The font". |
 | `copy.headline` | yes | The main message. |
@@ -54,6 +56,17 @@ fields that are not listed here.
 | `colors` | no | When it is absent, the background is white and the accent color comes from the logo. |
 | `colors.background` | no | Hex color. The default is white. |
 | `colors.accent` | yes, with `colors` | Hex color for the button and the accent bar. |
+
+A logo or a photo that the assistant got from the advertiser's own website:
+
+```json
+"logo": {
+  "path": "/path/to/the/saved/logo.png",
+  "source": "found",
+  "url": "https://www.example.com/images/logo.png",
+  "rights": "advertiser_site"
+}
+```
 
 The script picks the text colors itself, so that the text always has enough
 contrast. Nobody sets the text colors.
@@ -135,11 +148,11 @@ Every copy item, the logo, the photo, and the colors carry a `source`:
 | `source` | Meaning | `detail` |
 |---|---|---|
 | `supplied` | The seller or the client gave it. | Optional: who gave it, for example "from the client's brief". |
-| `found` | The assistant found it, for example on the advertiser's website. | Required for copy and colors: where, for example the web address. For a found logo, `url` is required and `detail` is optional. |
+| `found` | The assistant found it, for example on the advertiser's website. | Required for copy and colors: where, for example the web address. For a found logo or photo, `url` and `rights` are required and `detail` is optional. |
 | `drafted` | The assistant wrote it. | Optional: what it was based on, for example the title of an article. |
 
-`logo` and `colors` accept only `supplied` and `found`. `photo` and an uploaded
-`font` accept only `supplied`.
+`logo`, `photo`, and `colors` accept only `supplied` and `found`. An uploaded
+`font` accepts only `supplied`.
 
 ## Length
 
