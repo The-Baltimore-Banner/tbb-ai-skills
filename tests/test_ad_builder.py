@@ -12,6 +12,7 @@ import os
 import random
 import re
 import subprocess
+import struct
 import sys
 import zipfile
 
@@ -847,7 +848,8 @@ def test_missing_photo_file(tmp_path):
         ({"path": "p.jpg"}, "only a photo that the seller uploads"),
         ({"path": "", "source": "supplied"}, "file path"),
         ({"path": "p.jpg", "source": "supplied", "focus": "middle"}, "focus must be one of"),
-        ({"path": "p.jpg", "source": "supplied", "url": "x"}, "does not know"),
+        ({"path": "p.jpg", "source": "supplied", "url": "x"}, "must be a web address"),
+        ({"path": "p.jpg", "source": "supplied", "link": "x"}, "does not know"),
     ],
 )
 def test_bad_photo_requests(photo, phrase):
@@ -1291,3 +1293,154 @@ def test_italic_only_font_warns(tmp_path, monkeypatch):
     monkeypatch.setattr(build_ads, "font_facts", lambda data: {**real(data), "italic": True})
     result = build_ads.build(request(font=upload(tmp_path, "ZillaSlab-Regular.ttf")), str(tmp_path / "out"))
     assert any("only italic faces" in w for w in result["warnings"])
+
+
+# ---------------------------------------------------------------- images from the advertiser's website (BBA1-4923)
+
+
+def raw_found(path, **logo):
+    """A raw request whose logo the assistant got from the web."""
+    raw = {
+        "advertiser": "Chesapeake Plumbing",
+        "copy": {"headline": {"text": "Fast plumbing help", "source": "drafted"}, "cta": {"text": "Call now", "source": "drafted"}},
+        "logo": {"path": path, "source": "found", **logo},
+    }
+    return raw
+
+
+def test_found_logo_needs_its_url(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.normalize_request(raw_found(logo, detail="the advertiser's website"))
+    assert "address of the image file" in str(problem.value)
+
+
+@pytest.mark.parametrize("url", ["ftp://example.com/logo.png", "javascript:alert(1)", "https://", "https://exa mple.com/l.png", 42, "www.example.com/logo.png"])
+def test_found_logo_url_must_be_a_web_address(tmp_path, url):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.normalize_request(raw_found(logo, url=url))
+    assert "must be a web address" in str(problem.value)
+
+
+def test_found_logo_url_goes_into_provenance_and_manifest(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    url = "https://www.example.com/resourcefiles/logo.png?version=2"
+    req = build_ads.normalize_request(raw_found(logo, url=url))
+    result = build_ads.build(req, str(tmp_path / "out"))
+    assert result["provenance"]["logo"] == {"source": "found", "detail": "from the web", "url": url}
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["provenance"]["logo"]["url"] == url
+
+
+def test_supplied_photo_can_name_its_url(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    url = "https://www.example.com/hero.jpg"
+    photo = {"path": photo_like(str(tmp_path / "p.jpg")), "source": "supplied", "detail": "saved by the seller", "url": url}
+    result = build_ads.build(request(logo, photo), str(tmp_path / "out"))
+    assert result["provenance"]["photo"]["url"] == url
+
+
+def test_supplied_logo_has_no_url_by_default(tmp_path):
+    result = build_ads.build(request(flat_logo(str(tmp_path / "logo.png"))), str(tmp_path / "out"))
+    assert "url" not in result["provenance"]["logo"]
+
+
+def test_found_webp_logo_works(tmp_path):
+    path = str(tmp_path / "logo")  # a web download often has no extension
+    Image.open(flat_logo(str(tmp_path / "l.png"))).save(path, "WEBP", lossless=True)
+    req = build_ads.normalize_request(raw_found(path, url="https://www.example.com/logo.webp"))
+    result = build_ads.build(req, str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["format"] == "WEBP"
+
+
+def _avif_supported():
+    try:
+        from PIL import features
+        return bool(features.check("avif"))
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _avif_supported(), reason="this Pillow cannot read AVIF")
+def test_found_avif_logo_works_when_pillow_reads_avif(tmp_path):
+    path = str(tmp_path / "logo.avif")
+    Image.open(flat_logo(str(tmp_path / "l.png"))).save(path, "AVIF", quality=100)
+    req = build_ads.normalize_request(raw_found(path, url="https://www.example.com/logo.avif"))
+    result = build_ads.build(req, str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["format"] == "AVIF"
+
+
+def _ftyp(major, *compatible):
+    body = major + b"\x00\x00\x00\x00" + b"".join(compatible)
+    return struct.pack(">I", 8 + len(body)) + b"ftyp" + body + b"\x00" * 64
+
+
+def test_avif_that_pillow_cannot_read_gets_a_named_message(tmp_path, monkeypatch):
+    """The workspace has no AVIF reader: Image.open fails as it does on Pillow 8.2."""
+    path = _bad(tmp_path, "logo.avif", _ftyp(b"avif", b"mif1", b"avif", b"miaf"))
+    real_open = build_ads.Image.open
+
+    def no_avif(fp, *args, **kwargs):
+        with open(fp, "rb") as handle:
+            if handle.read(12)[4:8] == b"ftyp":
+                raise build_ads.Image.UnidentifiedImageError("no AVIF plugin")
+        return real_open(fp, *args, **kwargs)
+
+    monkeypatch.setattr(build_ads.Image, "open", no_avif)
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(path), str(tmp_path / "out"))
+    assert "AVIF image" in str(problem.value)
+    assert "Send it as a PNG or JPG" in str(problem.value)
+
+
+@pytest.mark.parametrize(
+    "head,is_avif",
+    [
+        (_ftyp(b"avif", b"mif1", b"miaf"), True),
+        (_ftyp(b"avis", b"msf1", b"avis"), True),
+        (_ftyp(b"mif1", b"mif1", b"avif", b"miaf"), True),
+        (_ftyp(b"heic", b"mif1", b"heic"), False),
+        (_ftyp(b"mif1", b"mif1", b"heic"), False),
+        (_ftyp(b"mif1", b"mif1", b"heix", b"avif"), False),
+        (_ftyp(b"isom", b"isom", b"mp41"), False),
+        (b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, False),
+    ],
+)
+def test_avif_is_told_apart_from_heic_by_its_brands(head, is_avif):
+    assert build_ads.is_avif(head) is is_avif
+
+
+def test_damaged_avif_gets_a_named_message(tmp_path):
+    path = _bad(tmp_path, "logo", _ftyp(b"avif", b"mif1", b"avif") + b"not really an image")
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(path), str(tmp_path / "out"))
+    assert "AVIF" in str(problem.value)
+
+
+@pytest.mark.parametrize(
+    "name,data,phrase",
+    [
+        ("gaylord-hotel-logo.svg", b'<svg width="328" height="42" xmlns="http://www.w3.org/2000/svg"></svg>', "logo from the website is an SVG file"),
+        ("logo", b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', "logo from the website is an SVG file"),
+        ("logo.pdf", b"%PDF-1.4 ...", "logo from the website is a PDF"),
+        ("logo.png", b"\x89PNG\r\n\x1a\n not really a png", "could not open the logo file from the website"),
+    ],
+)
+def test_found_logo_problems_tell_the_seller_to_upload(tmp_path, name, data, phrase):
+    req = build_ads.normalize_request(raw_found(_bad(tmp_path, name, data), url="https://www.example.com/logo"))
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(req, str(tmp_path / "out"))
+    message = str(problem.value)
+    assert phrase in message
+    assert "upload it here" in message
+    assert "Send it as" not in message
+    assert published(tmp_path / "out") == []
+
+
+def test_supplied_svg_message_is_unchanged(tmp_path):
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(_bad(tmp_path, "logo.svg", b"<svg></svg>")), str(tmp_path / "out"))
+    assert str(problem.value) == "The logo is an SVG file, which the ad builder cannot read. Send it as a PNG or JPG."

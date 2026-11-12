@@ -202,16 +202,28 @@ def _check_keys(obj, allowed, where):
         raise InputProblem(f"The request's {where} section has fields the ad builder does not know: {', '.join(extra)}.")
 
 
-def _source(obj, field, allowed=SOURCES):
+def _source(obj, field, allowed=SOURCES, detail_for_found=True):
     source = obj.get("source")
     if source not in allowed:
         raise InputProblem(f"Say where the {field} came from: one of {', '.join(allowed)}.")
     detail = obj.get("detail", "")
     if not isinstance(detail, str):
         raise InputProblem(f"The note on where the {field} came from must be text.")
-    if source == "found" and not detail.strip():
+    if detail_for_found and source == "found" and not detail.strip():
         raise InputProblem(f"The {field} was found, so say where (for example, the web address).")
     return source, " ".join(detail.split())
+
+
+def _image_url(obj, field, source):
+    """The web address an image came from. Required when the assistant found the image."""
+    url = obj.get("url")
+    if url is None:
+        if source == "found":
+            raise InputProblem(f"The {field} was found on the web, so give the address of the image file in url.")
+        return None
+    if not isinstance(url, str) or not re.fullmatch(r"https?://[^\s/]+\S*", url.strip()) or len(url.strip()) > 2000:
+        raise InputProblem(f"The {field} url must be a web address that starts with http:// or https://.")
+    return url.strip()
 
 
 def parse_hex(value, field):
@@ -260,17 +272,18 @@ def normalize_request(raw):
     if logo is None:
         request["logo"] = None
     else:
-        _check_keys(logo, ("path", "source", "detail"), "logo")
+        _check_keys(logo, ("path", "source", "detail", "url"), "logo")
         if not isinstance(logo.get("path"), str) or not logo["path"].strip():
             raise InputProblem("The logo needs a file path.")
-        source, detail = _source(logo, "logo", ("supplied", "found"))
-        request["logo"] = {"path": logo["path"], "source": source, "detail": detail}
+        source, detail = _source(logo, "logo", ("supplied", "found"), detail_for_found=False)
+        url = _image_url(logo, "logo", source)
+        request["logo"] = {"path": logo["path"], "source": source, "detail": detail, "url": url}
 
     photo = raw.get("photo")
     if photo is None:
         request["photo"] = None
     else:
-        _check_keys(photo, ("path", "source", "detail", "focus"), "photo")
+        _check_keys(photo, ("path", "source", "detail", "focus", "url"), "photo")
         if not isinstance(photo.get("path"), str) or not photo["path"].strip():
             raise InputProblem("The photo needs a file path.")
         if photo.get("source") != "supplied":
@@ -282,7 +295,8 @@ def normalize_request(raw):
         focus = photo.get("focus", "center")
         if focus not in FOCUS_POINTS:
             raise InputProblem(f"The photo focus must be one of: {', '.join(FOCUS_POINTS)}.")
-        request["photo"] = {"path": photo["path"], "source": "supplied", "detail": detail, "focus": focus}
+        url = _image_url(photo, "photo", "supplied")
+        request["photo"] = {"path": photo["path"], "source": "supplied", "detail": detail, "focus": focus, "url": url}
 
     request["font"] = normalize_font(raw.get("font"))
 
@@ -396,25 +410,56 @@ def accent_from_logo(logo):
 # ---------------------------------------------------------------- logo
 
 
-def open_image(path, label):
-    """Open and check an uploaded image (the logo or the photo).
+def isobmff_brands(head):
+    """The major and compatible brands of an ISO media file (AVIF, HEIC), or None."""
+    if len(head) < 16 or head[4:8] != b"ftyp":
+        return None
+    box_size = struct.unpack(">I", head[:4])[0]
+    end = min(max(box_size, 16), len(head))
+    brands = [head[8:12]] + [head[i:i + 4] for i in range(16, end - 3, 4)]
+    return [b.decode("latin-1") for b in brands]
 
+
+def is_avif(head):
+    """True for an AVIF file. HEIC shares the container, so check the brands, not the name."""
+    brands = isobmff_brands(head)
+    if not brands:
+        return False
+    if brands[0] in ("avif", "avis"):
+        return True
+    heic = {"heic", "heix", "heim", "heis", "hevc", "hevx"}
+    return brands[0] in ("mif1", "msf1") and any(b in ("avif", "avis") for b in brands[1:]) and not heic & set(brands)
+
+
+def open_image(path, label, found=False):
+    """Open and check an image (the logo or the photo).
+
+    found is True when the assistant got the file from the web, not from the
+    seller. The messages then tell the seller how to supply the file instead.
     Returns (RGBA image, facts about the file). Raises InputProblem in plain words.
     """
+    if found:
+        where = f"The {label} from the website"
+        fix = f"To use it, save the {label} as a PNG or JPG and upload it here."
+    else:
+        where = f"The {label}"
+        fix = "Send it as a PNG or JPG."
     if not os.path.isfile(path):
+        if found:
+            raise InputProblem(f"I could not find the {label} file that I got from the website. {fix}")
         raise InputProblem(f"I could not find the {label} file. Upload it again.")
     size = os.path.getsize(path)
     if size > MAX_LOGO_FILE_BYTES:
-        raise InputProblem(f"The {label} file is too large. Send a PNG or JPG under 25 MB.")
+        raise InputProblem(f"{where} is too large. Send a PNG or JPG under 25 MB.")
     with open(path, "rb") as handle:
         head = handle.read(512)
     sniff = head.lstrip().lower()
     if path.lower().endswith((".svg", ".svgz")) or sniff.startswith((b"<svg", b"<?xml", b"<!doctype svg")):
-        raise InputProblem(f"The {label} is an SVG file, which the ad builder cannot read. Send it as a PNG or JPG.")
+        raise InputProblem(f"{where} is an SVG file, which the ad builder cannot read. {fix}")
     if head.startswith(b"%PDF"):
-        raise InputProblem(f"The {label} is a PDF. Send it as a PNG or JPG.")
+        raise InputProblem(f"{where} is a PDF. {fix}")
     if head.startswith(b"%!PS") or path.lower().endswith((".ai", ".eps")):
-        raise InputProblem(f"The {label} is an Illustrator or EPS file. Send it as a PNG or JPG.")
+        raise InputProblem(f"{where} is an Illustrator or EPS file. {fix}")
 
     Image.MAX_IMAGE_PIXELS = MAX_LOGO_PIXELS
     with open(path, "rb") as handle:
@@ -425,12 +470,17 @@ def open_image(path, label):
             image = Image.open(path)
             image.load()
         except (Image.DecompressionBombError, Image.DecompressionBombWarning):
-            raise InputProblem(f"The {label} image is far too large in pixels. Send a smaller PNG or JPG.")
+            size_fix = f"Upload a smaller PNG or JPG of the {label}." if found else "Send a smaller PNG or JPG."
+            raise InputProblem(f"The {label} image{' from the website' if found else ''} is far too large in pixels. {size_fix}")
         except Exception:
+            if is_avif(head):
+                raise InputProblem(f"{where} is an AVIF image, and this workspace cannot read AVIF. {fix}")
+            if found:
+                raise InputProblem(f"I could not open the {label} file from the website. It may be damaged, or in a format I cannot read. {fix}")
             raise InputProblem(f"I could not open the {label} file. It may be damaged, or in a format I cannot read. Send it as a PNG or JPG.")
     fmt = image.format or "unknown"
     if getattr(image, "n_frames", 1) > 1:
-        raise InputProblem(f"The {label} is animated. Send a still PNG or JPG.")
+        raise InputProblem(f"{where} is animated. Send a still PNG or JPG.")
     original_size = image.size
     try:
         image = ImageOps.exif_transpose(image)
@@ -444,7 +494,7 @@ def open_image(path, label):
     return image, {"format": fmt, "pixels": list(original_size), "sha256": digest}
 
 
-def load_logo(path):
+def load_logo(path, found=False):
     """Open, check, and trim the logo.
 
     Returns (RGBA image trimmed to the mark, facts about it, framed). An opaque logo
@@ -452,11 +502,12 @@ def load_logo(path):
     mark with a margin of that backdrop, for an ad whose background is different.
     Otherwise framed is None.
     """
-    image, opened = open_image(path, "logo")
+    image, opened = open_image(path, "logo", found)
 
     alpha = image.getchannel("A")
     if alpha.getextrema()[1] < 16:
-        raise InputProblem("The logo file is empty (fully transparent). Send another file.")
+        raise InputProblem("The logo file is empty (fully transparent). Send another file." if not found
+                           else "The logo file from the website is empty (fully transparent). Upload the logo as a PNG or JPG.")
     backdrop = None
     if alpha.getextrema()[0] < 250:
         bbox = alpha.point(lambda a: 255 if a >= 16 else 0).getbbox()
@@ -466,7 +517,8 @@ def load_logo(path):
         diff = ImageChops.difference(rgb, corner).convert("L")
         bbox = diff.point(lambda v: 255 if v > BACKDROP_TOLERANCE else 0).getbbox()
         if bbox is None:
-            raise InputProblem("The logo file is one solid color. Send the real logo.")
+            raise InputProblem("The logo file is one solid color. Send the real logo." if not found
+                               else "The logo file from the website is one solid color. Upload the logo as a PNG or JPG.")
         corners = [rgb.getpixel(xy) for xy in ((0, 0), (rgb.width - 1, 0), (0, rgb.height - 1), (rgb.width - 1, rgb.height - 1))]
         if all(same_color(c, corners[0]) for c in corners):
             backdrop = corners[0]
@@ -1194,7 +1246,7 @@ def build(request, out_dir, spec=None):
 
     logo, logo_facts, framed = (None, None, None)
     if request["logo"] is not None:
-        logo, logo_facts, framed = load_logo(request["logo"]["path"])
+        logo, logo_facts, framed = load_logo(request["logo"]["path"], request["logo"].get("source") == "found")
     photo, photo_facts = (None, None)
     if request.get("photo") is not None:
         photo, photo_facts = load_photo(request["photo"]["path"])
@@ -1264,13 +1316,20 @@ def build(request, out_dir, spec=None):
         provenance = {}
         for field, item in request["copy"].items():
             provenance[field] = {"source": item["source"], "detail": item["detail"]}
-        provenance["logo"] = (
-            {"source": request["logo"]["source"], "detail": request["logo"]["detail"]}
-            if request["logo"] else {"source": "none", "detail": "advertiser name shown in place of a logo"}
-        )
+        if request["logo"]:
+            logo_detail = request["logo"]["detail"]
+            if not logo_detail and request["logo"]["source"] == "found":
+                logo_detail = "from the web"
+            provenance["logo"] = {"source": request["logo"]["source"], "detail": logo_detail}
+            if request["logo"].get("url"):
+                provenance["logo"]["url"] = request["logo"]["url"]
+        else:
+            provenance["logo"] = {"source": "none", "detail": "advertiser name shown in place of a logo"}
         provenance["colors"] = {"source": style["source"], "detail": style["detail"]}
         if request.get("photo") is not None:
             provenance["photo"] = {"source": "supplied", "detail": request["photo"]["detail"] or "uploaded by the seller"}
+            if request["photo"].get("url"):
+                provenance["photo"]["url"] = request["photo"]["url"]
         if request.get("font") is not None:
             facts = fonts["facts"]
             if facts["source"] == "built-in":
