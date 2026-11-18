@@ -1,7 +1,9 @@
 # Ad Builder
 
 Status: version 1.3.1 is published on claude.ai and on ChatGPT (2026-11-04).
-Both run the same skill files, from `cddcb75`. ChatGPT gets them in a plugin,
+Both run the same skill files, from `cddcb75`. Version 1.4.0 (BBA1-4923 and
+BBA1-4932: images from the advertiser's website, SVG logos) is ready to
+publish. ChatGPT gets them in a plugin,
 which `chatgpt/build_plugin.py` builds.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
@@ -141,6 +143,9 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 | Local (Python 3.9.25, Pillow 8.2.0) at 1.3.1 | 2026-10-29 | Tests pass (218). |
 | ChatGPT (1.3.1) | 2026-11-04 | Published from `cddcb75` as a new plugin (see `chatgpt/PUBLISH.md`, step 2). The upload worked. Check set: to confirm. |
 | claude.ai (1.3.1) | 2026-11-04 | Published from `cddcb75`; the 1.3.0 skill was replaced in place. The upload worked. |
+| ChatGPT, org workspace, website download (BBA1-4923) | 2026-11-18 | In a chat with the plugin off, ChatGPT tried to download a Gaylord Hotels JPG and the Gaylord SVG logo into its workspace. Its download tool refused both: "HTTP 403 Forbidden — Calls to this URL are not allowed". No file was saved. The same files return HTTP 200 to a normal request from outside, so the block is in the ChatGPT workspace, not on the website. |
+| ChatGPT sandbox probe (BBA1-4923) | 2026-11-18 | `sandbox_probe.py` in the org workspace: Python 3.12.14, Pillow 13.0.0, x86_64, `cpython-312-x86_64-linux-gnu`. PNG, JPEG, and WebP saving; Pillow reads WebP and AVIF. Present: Inkscape, ImageMagick, Ghostscript, `heif-convert`, librsvg, libcairo, libheif, libavif, reportlab, PyMuPDF. Missing: cairosvg, pillow_heif. `/tmp` is not writable; the working folder is. Every network request got HTTP 403 from the workspace, including pypi.org and example.com. |
+| Local (Python 3.12.3, Pillow 13.0.0) at 1.4.0 | 2026-11-18 | Tests pass (294, with the Gaylord logo file). |
 
 ## Known limits
 
@@ -151,14 +156,21 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   this organization's allowlist includes it. Other organizations may block it.
   The skill does not use the network.
 
-- **A website image may still need an upload.** The ChatGPT probe of
-  2026-10-27 found the sandbox network blocked, and Enterprise organizations on
-  claude.ai turn sandbox network access off by default. If the assistant cannot
-  save the image into its workspace, the seller saves it and uploads it. The
-  BBA1-4923 probe records what each platform can do.
-- **AVIF works only where Pillow reads it.** The Pillow 12 wheels from PyPI read
-  AVIF. Pillow 8.2 does not, and the script then names the format in its
-  message. The sandbox builds are not yet probed for AVIF.
+- **On ChatGPT, the seller must upload a website image.** In the org workspace,
+  the ChatGPT download tool and the sandbox network refuse every web address
+  (probe of 2026-11-18). So the assistant finds the image on the advertiser's
+  website and gives the seller its address, and the seller saves it and uploads
+  it. The rights question and the `url` still apply. Nothing in the OpenAI
+  documentation that we found names an admin setting that allows downloads
+  into the sandbox. If an admin setting turns this on later, the skill already
+  tells the assistant how to use a downloaded file.
+- **On claude.ai, the same is probably true.** The claude.ai sandbox reaches
+  only the domains on the organization's network allowlist (the 2026-10-20 probe
+  reached PyPI). Advertiser websites are not on it, and a broad allowlist for any
+  advertiser domain is not worth the risk. A claude.ai download is not tested.
+- **AVIF works only where Pillow reads it.** The ChatGPT sandbox (Pillow 13.0.0)
+  and the Pillow 12 wheels from PyPI read AVIF. Pillow 8.2 does not, and the
+  script then names the format in its message.
 - **ChatGPT does not show the plugin icon.** The web upload ignores the icon
   fields of the manifest, and shows "Developer" as the person who uploaded.
   `chatgpt/PUBLISH.md` lists which fields it reads.

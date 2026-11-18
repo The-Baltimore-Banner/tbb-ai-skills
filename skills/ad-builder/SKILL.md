@@ -88,7 +88,8 @@ To get the image into your workspace:
 2. Write `"source": "found"`, the web address of the image file in `url`, and
    the seller's answer in `rights`. See `reference/request-format.md`.
 3. If you cannot save the file into the workspace, tell the seller in plain
-   words: "I can see the image on the website, but I cannot save it into this
+   words. This includes a download that is blocked or refused, for example
+   with "403" or "not allowed". Say: "I can see the image on the website, but I cannot save it into this
    chat. Save it from <web address> and upload it here." Do not try another
    way to get the file.
 
@@ -169,8 +170,9 @@ Banner's name, so a person must approve it.
 
 1. Write the request file in the format of `reference/request-format.md`. Set
    `source` and `detail` for each item truthfully. Put the request file in a
-   work folder that you can write to, for example `/tmp`. Do not write any file
-   into the skill's own folder.
+   work folder that you can write to, for example `/tmp`. If `/tmp` is not
+   writable, use the current working folder. Do not write any file into the
+   skill's own folder.
 2. Find the full path of the folder that holds this `SKILL.md`. Run the script
    by its full path:
 

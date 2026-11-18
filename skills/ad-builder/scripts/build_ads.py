@@ -46,7 +46,7 @@ try:
 except ImportError:  # reported in plain words by check_environment()
     PIL = None
 
-RENDERER_VERSION = "1.3.1"
+RENDERER_VERSION = "1.4.0"
 MIN_PILLOW = (8, 2)
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
