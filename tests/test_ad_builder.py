@@ -1835,3 +1835,26 @@ def test_svg_element_limit_applies_before_the_element_is_built(monkeypatch):
     with pytest.raises(build_ads._SvgRefused):
         build_ads._parse_svg(text)
     assert len(built) == build_ads.MAX_SVG_ELEMENTS
+
+
+@pytest.mark.parametrize("unit", ['<"', "<'a", '<a b="x"', "<!--x--><?p?>"])
+def test_svg_entity_fill_in_time_grows_in_step_with_the_length(unit):
+    """Unclosed tags and quotes must not make the fill-in scan the rest of the file again and again."""
+    import time
+    head = '<!DOCTYPE svg [<!ENTITY a "x">]>' + SVG_HEAD + 'viewBox="0 0 10 10">'
+    text = (head + unit * 1_000_000)[:build_ads.MAX_SVG_BYTES]
+    started = time.perf_counter()
+    try:
+        build_ads._resolve_doctype(text)
+    except build_ads._SvgRefused:
+        pass
+    assert time.perf_counter() - started < 10
+
+
+def test_svg_entity_fill_in_keeps_raw_parts_and_fills_values():
+    fill = build_ads._fill_entities
+    expand = lambda m: {"a": "X"}.get(m.group(1), m.group(0))
+    assert fill('<p q="&a;>&a;" r=\'&a;\'>&a;</p>', expand) == '<p q="X>X" r=\'X\'>X</p>'
+    assert fill("<!-- &a; --><![CDATA[&a;]]><?pi &a;?>&a;", expand) == "<!-- &a; --><![CDATA[&a;]]><?pi &a;?>X"
+    assert fill('<p q="&a;', expand) == '<p q="&a;'
+    assert fill("&amp;&a;", expand) == "&amp;X"

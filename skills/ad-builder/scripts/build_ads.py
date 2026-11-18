@@ -524,11 +524,61 @@ _ENTITY_DECL = re.compile(
 )
 _ENTITY_REF = re.compile(r"&([A-Za-z_][\w.-]*);")
 _BUILT_IN_ENTITIES = {"amp", "lt", "gt", "apos", "quot"}
-# The parts of XML text where the parser fills in entities: character data, and the
-# quoted values inside a tag. Comments, CDATA sections, and processing instructions
-# are copied as they are.
-_XML_TOKEN = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(?:[^>\"']|\"[^\"]*\"|'[^']*')*>|[^<]+", re.S)
-_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+# Parts of XML text that the parser copies without filling in entities.
+_XML_RAW_PARTS = (("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>"))
+
+
+def _fill_entities(text, expand):
+    """Fill in entity references where the XML parser would: in character data and in
+    the quoted values inside a tag. Comments, CDATA sections, and processing
+    instructions are copied as they are. One pass over the text: every search moves
+    forward, so the time grows in step with the length. An unclosed part is copied
+    to the end as it is, and the parser then refuses it."""
+    out = []
+    i, n = 0, len(text)
+    found = {}  # the last search for each delimiter: (from, at); -1 when there is none
+
+    def after(char, start):
+        last = found.get(char)
+        if last is not None and last[0] <= start and (last[1] < 0 or last[1] >= start):
+            return last[1]  # no new search: the answer for an earlier start still holds
+        at = text.find(char, start)
+        found[char] = (start, at)
+        return at
+
+    while i < n:
+        lt = after("<", i)
+        if lt < 0:
+            out.append(_ENTITY_REF.sub(expand, text[i:]))
+            break
+        out.append(_ENTITY_REF.sub(expand, text[i:lt]))
+        for opener, closer in _XML_RAW_PARTS:
+            if text.startswith(opener, lt):
+                end = text.find(closer, lt + len(opener))
+                i = n if end < 0 else end + len(closer)
+                out.append(text[lt:i])
+                break
+        else:
+            j = lt + 1
+            while True:
+                stop = min((k for k in (after(">", j), after('"', j), after("'", j)) if k >= 0), default=-1)
+                if stop < 0:
+                    out.append(text[lt:])
+                    i = n
+                    break
+                if text[stop] == ">":
+                    out.append(text[lt:stop + 1])
+                    i = stop + 1
+                    break
+                close = after(text[stop], stop + 1)
+                if close < 0:
+                    out.append(text[lt:])
+                    i = n
+                    break
+                out.append(text[lt:stop + 1] + _ENTITY_REF.sub(expand, text[stop + 1:close]))
+                lt = close  # the closing quote starts the next piece of the tag
+                j = close + 1
+    return "".join(out)
 
 
 def _resolve_doctype(text):
@@ -598,17 +648,7 @@ def _resolve_doctype(text):
             raise _SvgRefused("with XML entities that make it too large to draw safely")
         return value
 
-    def fill(token):
-        part = token.group(0)
-        if part.startswith(("<!--", "<![CDATA[", "<?")):
-            return part
-        if part.startswith("<"):
-            return _QUOTED.sub(lambda quoted: _ENTITY_REF.sub(expand, quoted.group(0)), part)
-        return _ENTITY_REF.sub(expand, part)
-
-    # Text that no token matches (an unclosed comment or tag) stays as it is, and
-    # the parser then refuses it, or its unfilled references.
-    return _XML_TOKEN.sub(fill, rest)
+    return _fill_entities(rest, expand)
 
 
 class _LimitedTreeBuilder:
