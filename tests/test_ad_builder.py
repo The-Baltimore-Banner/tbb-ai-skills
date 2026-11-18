@@ -1858,3 +1858,14 @@ def test_svg_entity_fill_in_keeps_raw_parts_and_fills_values():
     assert fill("<!-- &a; --><![CDATA[&a;]]><?pi &a;?>&a;", expand) == "<!-- &a; --><![CDATA[&a;]]><?pi &a;?>X"
     assert fill('<p q="&a;', expand) == '<p q="&a;'
     assert fill("&amp;&a;", expand) == "&amp;X"
+
+
+def test_svg_document_type_with_many_comments_is_checked_quickly():
+    import time
+    text = "<!DOCTYPE svg [" + "<!---->" * 600_000 + "]>" + SVG_HEAD + "/>"
+    started = time.perf_counter()
+    try:
+        build_ads._resolve_doctype(text)
+    except build_ads._SvgRefused:
+        pass
+    assert time.perf_counter() - started < 10

@@ -524,6 +524,7 @@ _ENTITY_DECL = re.compile(
 )
 _ENTITY_REF = re.compile(r"&([A-Za-z_][\w.-]*);")
 _BUILT_IN_ENTITIES = {"amp", "lt", "gt", "apos", "quot"}
+_XML_SPACE = re.compile(r"[ \t\r\n]*")
 # Parts of XML text that the parser copies without filling in entities.
 _XML_RAW_PARTS = (("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>"))
 
@@ -605,11 +606,11 @@ def _resolve_doctype(text):
     if external:
         pos = external.end()
     entities = {}
-    pos = len(text) - len(text[pos:].lstrip())
+    pos = _XML_SPACE.match(text, pos).end()
     if text.startswith("[", pos):
         pos += 1
         while True:
-            pos = len(text) - len(text[pos:].lstrip())
+            pos = _XML_SPACE.match(text, pos).end()
             if text.startswith("]", pos):
                 pos += 1
                 break
@@ -629,7 +630,7 @@ def _resolve_doctype(text):
             if len(entities) > MAX_SVG_ENTITIES or sum(len(v) for v in entities.values()) > 20_000:
                 raise unsafe
             pos = declared.end()
-        pos = len(text) - len(text[pos:].lstrip())
+        pos = _XML_SPACE.match(text, pos).end()
     if not text.startswith(">", pos):
         raise cannot_check
     rest = text[:start] + text[pos + 1:]
