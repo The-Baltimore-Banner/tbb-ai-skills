@@ -1783,3 +1783,55 @@ def test_svg_utf16_lone_surrogate_is_refused_cleanly(tmp_path):
     data = (b"\xff\xfe" + (SVG_HEAD + 'viewBox="0 0 10 10"><desc>').encode("utf-16-le") + b"\x00\xd8"
             + '</desc><rect width="9" height="9"/></svg>'.encode("utf-16-le"))
     assert "could not read" in svg_problem(tmp_path, data)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<![CDATA[&x;]><image href=\"https://example.invalid/x.png\" width=\"9\" height=\"9\"/><![CDATA[ignored]]>",
+        "<?p &x;><image href=\"https://example.invalid/x.png\" width=\"9\" height=\"9\"/><?p ignored?>",
+        "<!-- &x;-><image href=\"https://example.invalid/x.png\" width=\"9\" height=\"9\"/><!-- ignored -->",
+    ],
+)
+def test_svg_entities_are_not_filled_in_where_the_parser_would_not(tmp_path, body):
+    """An entity value must not close a CDATA section, a processing instruction, or a
+    comment and turn the hidden text into markup."""
+    for value in ("]", "?", "-"):
+        markup = (f'<!DOCTYPE svg [<!ENTITY x "{value}">]>' + SVG_HEAD + 'viewBox="0 0 10 10">'
+                  + body + '<rect width="9" height="9"/></svg>')
+        try:
+            image, _ = build_ads.open_image(svg_file(tmp_path, markup), "logo")
+        except build_ads.InputProblem as problem:
+            assert "embedded picture" not in str(problem)
+            continue
+        assert image.getchannel("A").getbbox() is not None
+
+
+def test_svg_hidden_markup_stays_hidden_with_a_url_safe_value(tmp_path):
+    """With the tokenizer, a reference inside CDATA is left as text even for an allowed value."""
+    markup = ('<!DOCTYPE svg [<!ENTITY x "abc">]>' + SVG_HEAD + 'viewBox="0 0 10 10">'
+              '<desc><![CDATA[&x; <image href="https://example.invalid/x.png"/>]]></desc><rect width="9" height="9" fill="#C8102E"/></svg>')
+    image, facts = build_ads.open_image(svg_file(tmp_path, markup), "logo")
+    assert facts["format"] == "SVG"
+
+
+@pytest.mark.parametrize("name", ["amp", "lt", "quot"])
+def test_svg_built_in_entities_cannot_be_redefined(tmp_path, name):
+    markup = f'<!DOCTYPE svg [<!ENTITY {name} "x">]>' + SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9"/></svg>'
+    assert "entity declarations" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svg_element_limit_applies_before_the_element_is_built(monkeypatch):
+    built = []
+    real_start = build_ads.ElementTree.TreeBuilder.start
+
+    class Counting(build_ads.ElementTree.TreeBuilder):
+        def start(self, tag, attrs):
+            built.append(tag)
+            return real_start(self, tag, attrs)
+
+    monkeypatch.setattr(build_ads.ElementTree, "TreeBuilder", Counting)
+    text = SVG_HEAD + 'viewBox="0 0 10 10">' + "<g/>" * 50_000 + "</svg>"
+    with pytest.raises(build_ads._SvgRefused):
+        build_ads._parse_svg(text)
+    assert len(built) == build_ads.MAX_SVG_ELEMENTS

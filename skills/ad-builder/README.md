@@ -72,16 +72,18 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   files and the same result. It draws the shapes that logos use, and it
   refuses, with a reason, the features that it does not draw.
   - The XML parser never sees a document type. The script removes it, and puts
-    the value of each plain-text entity in place of its references, up to the
-    5 MB text limit. It refuses any other declaration. So entity expansion and
-    external entities cannot run.
-  - The parser stops as soon as the file has more than 10,000 elements or nests
-    them more than 64 deep, before it builds the full tree.
+    the value of each plain-text entity in place of its references, in text and
+    in attribute values only, up to the 5 MB text limit. A value can hold only
+    letters, digits, spaces, and URL characters. The script refuses any other
+    declaration. So entity expansion and external entities cannot run.
+  - The parser stops at the element that goes past 10,000 elements or past 64
+    levels, before it builds that element.
   - The script does not follow any link in the file.
   - Checked on 2026-11-12 against cairosvg 2.9.1 on 13 test drawings and the
     Gaylord Hotels logo: the mean color difference was under 1 of 255.
-  - An independent review (Azure GPT, 2026-11-18) found the entity-expansion and
-    tree-size gaps in the first version. They are fixed and tested.
+  - An independent review (Azure GPT, 2026-11-18) found the entity-expansion,
+    tree-size, and CDATA-substitution gaps in the first versions. They are fixed
+    and tested.
 - [`assets/fonts/`](assets/fonts/) holds one font per built-in style, each
   under the SIL Open Font License 1.1, with its license file next to it. The
   ads look the same in every sandbox, whatever fonts the sandbox has.

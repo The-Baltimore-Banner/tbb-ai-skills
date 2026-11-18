@@ -516,10 +516,19 @@ _DOCTYPE_NAME = re.compile(r"<!DOCTYPE\s+[A-Za-z_:][\w.:-]*")
 _EXTERNAL_ID = re.compile(
     r"\s+(?:SYSTEM\s+(?:\"[^\"]*\"|'[^']*')|PUBLIC\s+(?:\"[^\"]*\"|'[^']*')\s+(?:\"[^\"]*\"|'[^']*'))"
 )
-# Only a plain-text value: no references, no markup, and no quote of either kind,
-# so that putting the value in place of a reference reads as the parser would read it.
-_ENTITY_DECL = re.compile(r"<!ENTITY\s+([A-Za-z_][\w.-]*)\s+(?:\"([^\"'&%<>]*)\"|'([^\"'&%<>]*)')\s*>")
+# Only a plain-text value made of letters, digits, spaces, and URL characters. It
+# cannot hold a quote, a reference, markup, or a character that ends a comment, a
+# CDATA section, or a processing instruction ("-", "]", "?").
+_ENTITY_DECL = re.compile(
+    r"<!ENTITY\s+([A-Za-z_][\w.-]*)\s+(?:\"([A-Za-z0-9 :/._~#=+,;@!$*()]*)\"|'([A-Za-z0-9 :/._~#=+,;@!$*()]*)')\s*>"
+)
 _ENTITY_REF = re.compile(r"&([A-Za-z_][\w.-]*);")
+_BUILT_IN_ENTITIES = {"amp", "lt", "gt", "apos", "quot"}
+# The parts of XML text where the parser fills in entities: character data, and the
+# quoted values inside a tag. Comments, CDATA sections, and processing instructions
+# are copied as they are.
+_XML_TOKEN = re.compile(r"<!--.*?-->|<!\[CDATA\[.*?\]\]>|<\?.*?\?>|<(?:[^>\"']|\"[^\"]*\"|'[^']*')*>|[^<]+", re.S)
+_QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 
 
 def _resolve_doctype(text):
@@ -564,6 +573,8 @@ def _resolve_doctype(text):
             if not declared:
                 raise unsafe
             value = declared.group(2) if declared.group(2) is not None else declared.group(3)
+            if declared.group(1) in _BUILT_IN_ENTITIES:
+                raise unsafe
             entities.setdefault(declared.group(1), value)  # XML keeps the first declaration
             if len(entities) > MAX_SVG_ENTITIES or sum(len(v) for v in entities.values()) > 20_000:
                 raise unsafe
@@ -587,39 +598,60 @@ def _resolve_doctype(text):
             raise _SvgRefused("with XML entities that make it too large to draw safely")
         return value
 
-    return _ENTITY_REF.sub(expand, rest)
+    def fill(token):
+        part = token.group(0)
+        if part.startswith(("<!--", "<![CDATA[", "<?")):
+            return part
+        if part.startswith("<"):
+            return _QUOTED.sub(lambda quoted: _ENTITY_REF.sub(expand, quoted.group(0)), part)
+        return _ENTITY_REF.sub(expand, part)
+
+    # Text that no token matches (an unclosed comment or tag) stays as it is, and
+    # the parser then refuses it, or its unfilled references.
+    return _XML_TOKEN.sub(fill, rest)
+
+
+class _LimitedTreeBuilder:
+    """A TreeBuilder that refuses the element past MAX_SVG_ELEMENTS, or past
+    MAX_SVG_DEPTH under the root, before it builds that element."""
+
+    def __init__(self):
+        self.builder = ElementTree.TreeBuilder()
+        self.count = 0
+        self.depth = 0
+        self.root = None
+
+    def start(self, tag, attrs):
+        self.count += 1
+        self.depth += 1
+        if self.count > MAX_SVG_ELEMENTS:
+            raise _SvgRefused("with too many parts for the ad builder to draw safely")
+        if self.depth > MAX_SVG_DEPTH + 1:  # the root, then MAX_SVG_DEPTH levels, as in _SvgRenderer.walk
+            raise _SvgRefused("with shapes nested too deeply")
+        element = self.builder.start(tag, attrs)
+        if self.root is None:
+            self.root = element
+        return element
+
+    def end(self, tag):
+        self.depth -= 1
+        return self.builder.end(tag)
+
+    def data(self, data):
+        self.builder.data(data)
+
+    def close(self):
+        return self.builder.close()
 
 
 def _parse_svg(text):
-    """Parse the SVG text, and stop as soon as it has too many elements or nests them too deeply.
-
-    The limits apply while the parser reads, so that a file with a million empty
-    elements does not build a million-element tree first.
-    """
-    parser = ElementTree.XMLPullParser(events=("start", "end"))
-    state = {"root": None, "count": 0, "depth": 0}
-
-    def check():
-        for event, element in parser.read_events():
-            if event == "start":
-                if state["root"] is None:
-                    state["root"] = element
-                state["count"] += 1
-                state["depth"] += 1
-                if state["count"] > MAX_SVG_ELEMENTS:
-                    raise _SvgRefused("with too many parts for the ad builder to draw safely")
-                if state["depth"] > MAX_SVG_DEPTH + 1:
-                    raise _SvgRefused("with shapes nested too deeply")
-            else:
-                state["depth"] -= 1
-
-    chunk = 65536
-    for i in range(0, len(text), chunk):
-        parser.feed(text[i:i + chunk])
-        check()
+    """Parse the SVG text. The element and depth limits apply while the parser reads,
+    so a file with a million empty elements never builds a million-element tree."""
+    target = _LimitedTreeBuilder()
+    parser = ElementTree.XMLParser(target=target)
+    parser.feed(text)
     parser.close()
-    check()
-    root = state["root"]
+    root = target.root
     if root is None:
         raise ElementTree.ParseError("no element")
     return root
