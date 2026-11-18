@@ -63,8 +63,8 @@ def test_manifests_agree_and_carry_the_renderer_version(tmp_path):
     plugin = json.loads(files["plugin.json"])
     codex = json.loads(files[".codex-plugin/plugin.json"])
     assert plugin["version"] == codex["version"] == build_ads.RENDERER_VERSION
-    # A new name installs a second plugin in ChatGPT instead of updating this one.
-    assert plugin["name"] == codex["name"] == "banner-ad-builder"
+    # "Upload new version" refuses a name other than the stored name of the plugin in use.
+    assert plugin["name"] == codex["name"] == "ad-builder-chatgpt-test"
     assert plugin["description"] == codex["description"]
     assert plugin["extensions"]["com.openai"]["interface"] == codex["interface"]
     assert codex["skills"] == "./skills/"

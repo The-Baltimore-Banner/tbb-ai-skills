@@ -1,10 +1,10 @@
 # Ad Builder
 
-Status: version 1.3.1 is published on claude.ai and on ChatGPT (2026-11-04).
-Both run the same skill files, from `cddcb75`. Version 1.4.0 (BBA1-4923 and
-BBA1-4932: images from the advertiser's website, SVG logos) is ready to
-publish. ChatGPT gets them in a plugin,
-which `chatgpt/build_plugin.py` builds.
+Status: version 1.4.0 (BBA1-4923 and BBA1-4932: images from the advertiser's
+website, SVG logos) is published on ChatGPT (2026-11-18), from `c33953e`.
+ChatGPT gets the skill files in a plugin, which `chatgpt/build_plugin.py`
+builds. claude.ai runs 1.3.1 (2026-11-04, from `cddcb75`) until a 1.4.0 publish
+is recorded in `claude/PUBLISH.md`.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
