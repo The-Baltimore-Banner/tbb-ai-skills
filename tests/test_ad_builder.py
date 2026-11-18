@@ -843,7 +843,9 @@ def test_missing_photo_file(tmp_path):
 @pytest.mark.parametrize(
     "photo,phrase",
     [
-        ({"path": "p.jpg", "source": "found", "detail": "https://example.com/p.jpg"}, "only a photo that the seller uploads"),
+        ({"path": "p.jpg", "source": "found", "detail": "https://example.com/p.jpg"}, "address of the image file"),
+        ({"path": "p.jpg", "source": "found", "url": "https://example.com/p.jpg"}, "must confirm"),
+        ({"path": "p.jpg", "source": "found", "url": "https://example.com/p.jpg", "rights": "yes"}, "rights must be one of"),
         ({"path": "p.jpg", "source": "drafted"}, "only a photo that the seller uploads"),
         ({"path": "p.jpg"}, "only a photo that the seller uploads"),
         ({"path": "", "source": "supplied"}, "file path"),
@@ -1299,7 +1301,8 @@ def test_italic_only_font_warns(tmp_path, monkeypatch):
 
 
 def raw_found(path, **logo):
-    """A raw request whose logo the assistant got from the web."""
+    """A raw request whose logo the assistant got from the web, with the seller's rights answer."""
+    logo.setdefault("rights", "advertiser_site")
     raw = {
         "advertiser": "Chesapeake Plumbing",
         "copy": {"headline": {"text": "Fast plumbing help", "source": "drafted"}, "cta": {"text": "Call now", "source": "drafted"}},
@@ -1328,7 +1331,12 @@ def test_found_logo_url_goes_into_provenance_and_manifest(tmp_path):
     url = "https://www.example.com/resourcefiles/logo.png?version=2"
     req = build_ads.normalize_request(raw_found(logo, url=url))
     result = build_ads.build(req, str(tmp_path / "out"))
-    assert result["provenance"]["logo"] == {"source": "found", "detail": "from the web", "url": url}
+    assert result["provenance"]["logo"] == {
+        "source": "found",
+        "detail": "from the web",
+        "url": url,
+        "rights": "the seller confirmed that the image is from the advertiser's own website",
+    }
     manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
     assert manifest["provenance"]["logo"]["url"] == url
 
@@ -1446,6 +1454,50 @@ def test_supplied_svg_without_a_size_says_so(tmp_path):
     assert str(problem.value) == "The logo is an SVG file with no size (no viewBox, width, or height). Send it as a PNG or JPG."
 
 
+def test_found_logo_needs_the_sellers_rights_answer(tmp_path):
+    raw = raw_found(flat_logo(str(tmp_path / "logo.png")), url="https://www.example.com/logo.png")
+    del raw["logo"]["rights"]
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.normalize_request(raw)
+    assert "advertiser's own website" in str(problem.value)
+    assert "advertiser_site" in str(problem.value)
+
+
+def test_found_photo_from_the_advertisers_website_works(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    url = "https://www.example.com/resourcefiles/hero-image/lobby.jpg"
+    photo = {"path": photo_like(str(tmp_path / "lobby")), "source": "found", "url": url, "rights": "advertiser_approved"}
+    result = build_ads.build(request(logo, photo), str(tmp_path / "out"))
+    assert result["provenance"]["photo"] == {
+        "source": "found",
+        "detail": "from the web",
+        "url": url,
+        "rights": "the seller confirmed that the advertiser approved its use",
+    }
+    assert any(f.get("photo") == "shown" for f in result["files"])
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["provenance"]["photo"]["url"] == url
+
+
+def test_found_photo_problem_tells_the_seller_to_upload(tmp_path):
+    photo = {"path": _bad(tmp_path, "hero.svg", b"<svg></svg>"), "source": "found", "url": "https://www.example.com/hero.svg", "rights": "advertiser_site"}
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(flat_logo(str(tmp_path / "logo.png")), photo), str(tmp_path / "out"))
+    assert "photo from the website" in str(problem.value)
+    assert "upload it here" in str(problem.value)
+
+
+def test_supplied_image_rights_are_optional_but_checked(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    raw = {"advertiser": "A", "copy": {"headline": {"text": "Hi", "source": "drafted"}, "cta": {"text": "Go", "source": "drafted"}},
+           "logo": {"path": logo, "source": "supplied", "rights": "maybe"}}
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.normalize_request(raw)
+    assert "rights must be one of" in str(problem.value)
+    raw["logo"]["rights"] = "advertiser_approved"
+    assert build_ads.normalize_request(raw)["logo"]["rights"] == "advertiser_approved"
+
+
 # ---------------------------------------------------------------- SVG logos (BBA1-4932)
 
 SVG_HEAD = '<svg xmlns="http://www.w3.org/2000/svg" '
@@ -1522,6 +1574,7 @@ def test_svg_logo_records_svg_and_the_drawn_size(tmp_path):
     result = build_ads.build(req, str(tmp_path / "out"))
     assert result["provenance"]["logo"] == {
         "source": "found", "detail": "from the web", "url": url, "format": "SVG", "rasterized_pixels": [1200, 400],
+        "rights": "the seller confirmed that the image is from the advertiser's own website",
     }
     manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
     assert manifest["logo"]["format"] == "SVG"

@@ -1,7 +1,9 @@
 # Ad Builder
 
 Status: version 1.3.1 is published on claude.ai and on ChatGPT (2026-11-04).
-Both run the same skill files, from `cddcb75`. ChatGPT gets them in a plugin,
+Both run the same skill files, from `cddcb75`. Version 1.4.0 (BBA1-4923 and
+BBA1-4932: images from the advertiser's website, SVG logos) is ready to
+publish. ChatGPT gets them in a plugin,
 which `chatgpt/build_plugin.py` builds.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
@@ -14,20 +16,40 @@ Jira: Story BBA1-4629, under the AI Tooling for Sales epic (BBA1-4428).
 - Font choice (built-in styles and uploaded fonts): BBA1-4637
 - Optional seller-uploaded photo: BBA1-4638
 - Logo border when the logo background differs from the ad: BBA1-4713
+- Logo and photo from the advertiser's website: BBA1-4923
 
 ## Inputs
 
-- **Advertiser logo:** the seller uploads it. The skill can find the logo on the
-  advertiser's website and tell the seller where it is, but the seller must
-  upload the file (see "Known limits"). With no logo, the ads show the
-  advertiser's name in its place. If the logo sits on a solid color that is
+- **Advertiser logo:** the seller uploads it, or the assistant gets it from the
+  advertiser's own website (see "Images from the advertiser's website"). With
+  no logo, the ads show the advertiser's name in its place. If the logo sits on a solid color that is
   different from the ad background, for example a white mark on a black square,
   the ads show the logo with a border of that color. The script does not remove
   or change a logo's background.
+- **Photo (optional):** the seller uploads it, or the assistant gets it from the
+  advertiser's own website.
 - **Ad copy:** the seller supplies it, the client supplies it, or the skill
   drafts it. The seller approves drafted copy before the skill builds the ads.
 - **Article context:** an indexed set of articles in SharePoint, through the
   Microsoft 365 connector, when it is set up.
+
+## Images from the advertiser's website
+
+Decision (BBA1-4923): the assistant may use a logo and a photo from the
+advertiser's own website, when the seller confirms that the image is from that
+website or that the advertiser approved its use. Decided by the operator,
+Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
+
+- The assistant uses only the advertiser's own website. It does not use image
+  search results or other sites.
+- The request records the web address of each image (`url`) and the seller's
+  answer (`rights`). The script refuses a found image without them. Both go
+  into `provenance` in the output and into `manifest.json`.
+- The script never makes or edits an image. The assistant gives it the file as
+  the website serves it.
+- Whether the assistant can save a website image into its workspace depends on
+  the platform and the workspace settings. See "Where it has run". When it
+  cannot, the skill tells the seller to save the image and upload it.
 
 ## Output
 
@@ -132,6 +154,9 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 | Local (Python 3.9.25, Pillow 8.2.0) at 1.3.1 | 2026-10-29 | Tests pass (218). |
 | ChatGPT (1.3.1) | 2026-11-04 | Published from `cddcb75` as a new plugin (see `chatgpt/PUBLISH.md`, step 2). The upload worked. Check set: to confirm. |
 | claude.ai (1.3.1) | 2026-11-04 | Published from `cddcb75`; the 1.3.0 skill was replaced in place. The upload worked. |
+| ChatGPT, org workspace, website download (BBA1-4923) | 2026-11-18 | In a chat with the plugin off, ChatGPT tried to download a Gaylord Hotels JPG and the Gaylord SVG logo into its workspace. Its download tool refused both: "HTTP 403 Forbidden — Calls to this URL are not allowed". No file was saved. The same files return HTTP 200 to a normal request from outside, so the block is in the ChatGPT workspace, not on the website. |
+| ChatGPT sandbox probe (BBA1-4923) | 2026-11-18 | `sandbox_probe.py` in the org workspace: Python 3.12.14, Pillow 13.0.0, x86_64, `cpython-312-x86_64-linux-gnu`. PNG, JPEG, and WebP saving; Pillow reads WebP and AVIF. Present: Inkscape, ImageMagick, Ghostscript, `heif-convert`, librsvg, libcairo, libheif, libavif, reportlab, PyMuPDF. Missing: cairosvg, pillow_heif. `/tmp` is not writable; the working folder is. Every network request got HTTP 403 from the workspace, including pypi.org and example.com. |
+| Local (Python 3.12.3, Pillow 13.0.0) at 1.4.0 | 2026-11-18 | Tests pass (294, with the Gaylord logo file). |
 
 ## Known limits
 
@@ -142,10 +167,21 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   this organization's allowlist includes it. Other organizations may block it.
   The skill does not use the network.
 
-- **A found logo must be uploaded by the seller.** Nothing documented shows that
-  the assistant can save an image from the web into the claude.ai sandbox, and
-  Enterprise organizations turn sandbox network access off by default. So the
-  skill tells the seller where the logo is, and the seller uploads it.
+- **On ChatGPT, the seller must upload a website image.** In the org workspace,
+  the ChatGPT download tool and the sandbox network refuse every web address
+  (probe of 2026-11-18). So the assistant finds the image on the advertiser's
+  website and gives the seller its address, and the seller saves it and uploads
+  it. The rights question and the `url` still apply. Nothing in the OpenAI
+  documentation that we found names an admin setting that allows downloads
+  into the sandbox. If an admin setting turns this on later, the skill already
+  tells the assistant how to use a downloaded file.
+- **On claude.ai, the same is probably true.** The claude.ai sandbox reaches
+  only the domains on the organization's network allowlist (the 2026-10-20 probe
+  reached PyPI). Advertiser websites are not on it, and a broad allowlist for any
+  advertiser domain is not worth the risk. A claude.ai download is not tested.
+- **AVIF works only where Pillow reads it.** The ChatGPT sandbox (Pillow 13.0.0)
+  and the Pillow 12 wheels from PyPI read AVIF. Pillow 8.2 does not, and the
+  script then names the format in its message.
 - **ChatGPT does not show the plugin icon.** The web upload ignores the icon
   fields of the manifest, and shows "Developer" as the person who uploaded.
   `chatgpt/PUBLISH.md` lists which fields it reads.

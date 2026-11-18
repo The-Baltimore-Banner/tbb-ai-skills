@@ -18,7 +18,14 @@ the skill by hand, with the steps below. Agents never publish.
 3. Make sure that **Code execution and file creation** is on. The skill cannot
    run its script without it.
 
-Network access for code execution can stay off. The skill does not use it.
+Network access for code execution can stay off. The script does not use it.
+
+From 1.4.0 (BBA1-4923), the skill can use an image from the advertiser's
+website. On claude.ai the assistant cannot save that image into the sandbox
+unless the advertiser's domain is on the network allowlist. We do not add
+advertiser domains. So on claude.ai the assistant gives the seller the address
+of the image, and the seller uploads it. Claude still gets 1.4.0, because SVG
+logos (BBA1-4932), the AVIF message, and the rights answer work with uploads.
 
 ## 2. Probe the sandbox (first publish only)
 
