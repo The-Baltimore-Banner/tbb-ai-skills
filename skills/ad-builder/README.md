@@ -1,10 +1,9 @@
 # Ad Builder
 
 Status: version 1.4.0 (BBA1-4923 and BBA1-4932: images from the advertiser's
-website, SVG logos) is published on ChatGPT (2026-11-18), from `c33953e`.
-ChatGPT gets the skill files in a plugin, which `chatgpt/build_plugin.py`
-builds. claude.ai runs 1.3.1 (2026-11-04, from `cddcb75`) until a 1.4.0 publish
-is recorded in `claude/PUBLISH.md`.
+website, SVG logos) is published on ChatGPT and on claude.ai (2026-11-18). Both
+run the same skill files, from `c33953e`. ChatGPT gets them in a plugin, which
+`chatgpt/build_plugin.py` builds.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -86,13 +85,17 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
     and the encoder setting and byte count of each file.
 - **SVG logos.** `build_ads.py` draws an SVG logo itself, with the Python
   standard library and Pillow, and then treats it as a PNG logo. Why its own
-  renderer: the sandboxes cannot install software, and the converters are not
-  the same on each platform. The ChatGPT sandbox has Inkscape, ImageMagick, and
-  librsvg (probe of 2026-11-18), but the claude.ai sandbox is not probed for
-  them, and a system converter can change or go away without notice. The
-  built-in renderer needs no system program, and both platforms get the same
-  files and the same result. It draws the shapes that logos use, and it
-  refuses, with a reason, the features that it does not draw.
+  renderer: the converters are not the same on each platform, and neither
+  sandbox has a Python SVG converter. On 2026-11-18, the ChatGPT sandbox had
+  Inkscape, ImageMagick, and librsvg. The claude.ai sandbox had ImageMagick
+  `convert` and the librsvg and cairo libraries, but no Inkscape or
+  rsvg-convert. A ctypes binding to librsvg, or `pip install cairosvg` on
+  claude.ai (PyPI is on this organization's allowlist), would work only where
+  that library or that allowlist entry exists, and either can change without
+  notice. The built-in renderer needs no system program and no network, and
+  both platforms get the same files and the same result. It draws the shapes
+  that logos use, and it refuses, with a reason, the features that it does not
+  draw.
   - The XML parser never sees a document type. The script removes it, and puts
     the value of each plain-text entity in place of its references, in text and
     in attribute values only, up to the 5 MB text limit. A value can hold only
@@ -157,12 +160,18 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 | ChatGPT, org workspace, website download (BBA1-4923) | 2026-11-18 | In a chat with the plugin off, ChatGPT tried to download a Gaylord Hotels JPG and the Gaylord SVG logo into its workspace. Its download tool refused both: "HTTP 403 Forbidden — Calls to this URL are not allowed". No file was saved. The same files return HTTP 200 to a normal request from outside, so the block is in the ChatGPT workspace, not on the website. |
 | ChatGPT sandbox probe (BBA1-4923) | 2026-11-18 | `sandbox_probe.py` in the org workspace: Python 3.12.14, Pillow 13.0.0, x86_64, `cpython-312-x86_64-linux-gnu`. PNG, JPEG, and WebP saving; Pillow reads WebP and AVIF. Present: Inkscape, ImageMagick, Ghostscript, `heif-convert`, librsvg, libcairo, libheif, libavif, reportlab, PyMuPDF. Missing: cairosvg, pillow_heif. `/tmp` is not writable; the working folder is. Every network request got HTTP 403 from the workspace, including pypi.org and example.com. |
 | Local (Python 3.12.3, Pillow 13.0.0) at 1.4.0 | 2026-11-18 | Tests pass (294, with the Gaylord logo file). |
+| claude.ai sandbox probe (BBA1-4923, BBA1-4932) | 2026-11-18 | Python 3.12.3, Pillow 13.0.0, x86_64, `cpython-312-x86_64-linux-gnu`. PNG, JPEG, and WebP saving; Pillow reads WebP and AVIF. Present: ImageMagick `convert`, librsvg, libcairo, libheif, libavif, reportlab. Missing: cairosvg, rsvg-convert, Inkscape, pillow_heif. `/tmp` is writable; uploads land in `/mnt/user-data/uploads`. Skill roots: `/mnt/skills/examples` and `/mnt/skills/public` (read-only), `/mnt/skills/plugins` (writable); no `/mnt/skills/user`. Network: pypi.org is reachable; example.com and gaylordhotels.com do not resolve (the organization's allowlist). |
+| ChatGPT (1.4.0) | 2026-11-18 | Published to the plugin in use (stored name `ad-builder-chatgpt-test`). The operator reported that it works. See `chatgpt/PUBLISH.md`. |
+| claude.ai (1.4.0) | 2026-11-18 | Published from `c33953e` with Replace. See `claude/PUBLISH.md`. |
 
 ## Known limits
 
-- **The skill folder is read-only on claude.ai.** The script writes nothing
-  there. `SKILL.md` puts the request in `/tmp` and the ads in the downloadable
-  outputs folder.
+- **The script never writes into the skill folder.** On 2026-10-20 the claude.ai
+  skill folders were read-only. On 2026-11-18 the probe found
+  `/mnt/skills/plugins` writable, and `/mnt/skills/public` and
+  `/mnt/skills/examples` read-only. We cannot change that. `SKILL.md` puts the
+  request in `/tmp` (or the working folder) and the ads in the downloadable
+  outputs folder, so a writable skill folder does not matter.
 - **The probe's network result is not general.** The probe reached PyPI because
   this organization's allowlist includes it. Other organizations may block it.
   The skill does not use the network.
@@ -175,12 +184,14 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   documentation that we found names an admin setting that allows downloads
   into the sandbox. If an admin setting turns this on later, the skill already
   tells the assistant how to use a downloaded file.
-- **On claude.ai, the same is probably true.** The claude.ai sandbox reaches
-  only the domains on the organization's network allowlist (the 2026-10-20 probe
-  reached PyPI). Advertiser websites are not on it, and a broad allowlist for any
-  advertiser domain is not worth the risk. A claude.ai download is not tested.
-- **AVIF works only where Pillow reads it.** The ChatGPT sandbox (Pillow 13.0.0)
-  and the Pillow 12 wheels from PyPI read AVIF. Pillow 8.2 does not, and the
+- **On claude.ai, the seller must upload a website image too.** The claude.ai
+  sandbox reaches only the domains on the organization's network allowlist. The
+  probe of 2026-11-18 reached pypi.org, but example.com and gaylordhotels.com
+  did not resolve. An Owner of the claude.ai organization controls the
+  allowlist. Adding each advertiser's domain does not scale, and a broad
+  allowlist is not worth the risk.
+- **AVIF works only where Pillow reads it.** Both sandboxes (Pillow 13.0.0,
+  probes of 2026-11-18) and the Pillow 12 wheels from PyPI read AVIF. Pillow 8.2 does not, and the
   script then names the format in its message.
 - **ChatGPT does not show the plugin icon.** The web upload ignores the icon
   fields of the manifest, and shows "Developer" as the person who uploaded.
