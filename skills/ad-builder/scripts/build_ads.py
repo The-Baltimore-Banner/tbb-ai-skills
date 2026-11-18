@@ -519,6 +519,10 @@ def looks_like_svg(head):
     return sniff.startswith(b"<!--") and b"<svg" in sniff
 
 
+# Text encodings that an SVG file may declare. Other codecs are refused.
+SVG_ENCODINGS = {"utf-8", "utf8", "us-ascii", "ascii", "iso-8859-1", "latin-1", "latin1", "windows-1252", "cp1252", "utf-16"}
+
+
 def _svg_text(data):
     """Decode the SVG bytes to text by the BOM or the XML declaration."""
     if data.startswith(b"\xef\xbb\xbf"):
@@ -528,38 +532,196 @@ def _svg_text(data):
     if data.startswith(b"\xfe\xff"):
         return data[2:].decode("utf-16-be")
     match = re.match(rb"\s*<\?xml[^>]*encoding\s*=\s*[\"']([A-Za-z0-9._-]+)[\"']", data)
-    return data.decode(match.group(1).decode("ascii") if match else "utf-8")
+    encoding = match.group(1).decode("ascii").lower() if match else "utf-8"
+    if encoding not in SVG_ENCODINGS or encoding == "utf-16":
+        raise LookupError(encoding)  # UTF-16 needs a BOM
+    return data.decode(encoding)
 
 
-def _check_doctype(text):
-    """Refuse a document type that can expand or fetch anything.
+_DOCTYPE_NAME = re.compile(r"<!DOCTYPE\s+[A-Za-z_:][\w.:-]*")
+_EXTERNAL_ID = re.compile(
+    r"\s+(?:SYSTEM\s+(?:\"[^\"]*\"|'[^']*')|PUBLIC\s+(?:\"[^\"]*\"|'[^']*')\s+(?:\"[^\"]*\"|'[^']*'))"
+)
+# Only a plain-text value made of letters, digits, spaces, and URL characters. It
+# cannot hold a quote, a reference, markup, or a character that ends a comment, a
+# CDATA section, or a processing instruction ("-", "]", "?").
+_ENTITY_DECL = re.compile(
+    r"<!ENTITY\s+([A-Za-z_][\w.-]*)\s+(?:\"([A-Za-z0-9 :/._~#=+,;@!$*()]*)\"|'([A-Za-z0-9 :/._~#=+,;@!$*()]*)')\s*>"
+)
+_ENTITY_REF = re.compile(r"&([A-Za-z_][\w.-]*);")
+_BUILT_IN_ENTITIES = {"amp", "lt", "gt", "apos", "quot"}
+_XML_SPACE = re.compile(r"[ \t\r\n]*")
+# Parts of XML text that the parser copies without filling in entities.
+_XML_RAW_PARTS = (("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>"))
 
-    A DOCTYPE that only names the SVG DTD is harmless, because the XML parser does
-    not fetch it. Illustrator also declares a few plain-text entities for its name
-    spaces. Anything else (nested or external entities, parameter entities) is
-    refused, which also stops entity-expansion attacks.
+
+def _fill_entities(text, expand):
+    """Fill in entity references where the XML parser would: in character data and in
+    the quoted values inside a tag. Comments, CDATA sections, and processing
+    instructions are copied as they are. One pass over the text: every search moves
+    forward, so the time grows in step with the length. An unclosed part is copied
+    to the end as it is, and the parser then refuses it."""
+    out = []
+    i, n = 0, len(text)
+    found = {}  # the last search for each delimiter: (from, at); -1 when there is none
+
+    def after(char, start):
+        last = found.get(char)
+        if last is not None and last[0] <= start and (last[1] < 0 or last[1] >= start):
+            return last[1]  # no new search: the answer for an earlier start still holds
+        at = text.find(char, start)
+        found[char] = (start, at)
+        return at
+
+    while i < n:
+        lt = after("<", i)
+        if lt < 0:
+            out.append(_ENTITY_REF.sub(expand, text[i:]))
+            break
+        out.append(_ENTITY_REF.sub(expand, text[i:lt]))
+        for opener, closer in _XML_RAW_PARTS:
+            if text.startswith(opener, lt):
+                end = text.find(closer, lt + len(opener))
+                i = n if end < 0 else end + len(closer)
+                out.append(text[lt:i])
+                break
+        else:
+            j = lt + 1
+            while True:
+                stop = min((k for k in (after(">", j), after('"', j), after("'", j)) if k >= 0), default=-1)
+                if stop < 0:
+                    out.append(text[lt:])
+                    i = n
+                    break
+                if text[stop] == ">":
+                    out.append(text[lt:stop + 1])
+                    i = stop + 1
+                    break
+                close = after(text[stop], stop + 1)
+                if close < 0:
+                    out.append(text[lt:])
+                    i = n
+                    break
+                out.append(text[lt:stop + 1] + _ENTITY_REF.sub(expand, text[stop + 1:close]))
+                lt = close  # the closing quote starts the next piece of the tag
+                j = close + 1
+    return "".join(out)
+
+
+def _resolve_doctype(text):
+    """Remove the document type, and put each plain-text entity value in place of its references.
+
+    The XML parser then never sees a document type, so it cannot fetch or expand
+    anything. Illustrator declares a few plain-text entities for its name spaces.
+    Anything else in a document type (external or parameter entities, nested
+    references, other declarations) is refused. The text after the replacement is
+    limited to MAX_SVG_BYTES characters, which stops entity-expansion attacks.
     """
-    lowered = text.lower()
-    start = lowered.find("<!doctype")
+    start = text.find("<!DOCTYPE")
     if start < 0:
-        if "<!entity" in lowered:
-            raise _SvgRefused("with an XML entity declaration, which the ad builder does not read, for safety")
-        return
-    if lowered.find("<!doctype", start + 1) >= 0:
-        raise _SvgRefused("with an XML document type that the ad builder cannot check")
-    rest = text[start:]
-    bracket = rest.find("[")
-    close = rest.find(">")
-    if bracket < 0 or bracket > close:
-        return  # no internal subset
-    end = rest.find("]", bracket)
-    if end < 0:
-        raise _SvgRefused("with an XML document type that the ad builder cannot check")
-    subset = re.sub(r"<!--.*?-->", "", rest[bracket + 1:end], flags=re.S)
-    entities = re.findall(r"<!ENTITY\s+([A-Za-z_][\w.-]*)\s+(\"[^\"&%<]*\"|'[^'&%<]*')\s*>", subset)
-    leftover = re.sub(r"<!ENTITY\s+[A-Za-z_][\w.-]*\s+(\"[^\"&%<]*\"|'[^'&%<]*')\s*>", "", subset)
-    if leftover.strip() or len(entities) > MAX_SVG_ENTITIES or sum(len(v) for _, v in entities) > 20_000:
-        raise _SvgRefused("with XML entity declarations, which the ad builder does not read, for safety")
+        if re.search(r"<!(doctype|entity)", text, re.I):
+            raise _SvgRefused("with an XML document type that the ad builder cannot check")
+        return text
+    cannot_check = _SvgRefused("with an XML document type that the ad builder cannot check")
+    unsafe = _SvgRefused("with XML entity declarations, which the ad builder does not read, for safety")
+    match = _DOCTYPE_NAME.match(text, start)
+    if not match:
+        raise cannot_check
+    pos = match.end()
+    external = _EXTERNAL_ID.match(text, pos)
+    if external:
+        pos = external.end()
+    entities = {}
+    pos = _XML_SPACE.match(text, pos).end()
+    if text.startswith("[", pos):
+        pos += 1
+        while True:
+            pos = _XML_SPACE.match(text, pos).end()
+            if text.startswith("]", pos):
+                pos += 1
+                break
+            if text.startswith("<!--", pos):
+                close = text.find("-->", pos + 4)
+                if close < 0:
+                    raise cannot_check
+                pos = close + 3
+                continue
+            declared = _ENTITY_DECL.match(text, pos)
+            if not declared:
+                raise unsafe
+            value = declared.group(2) if declared.group(2) is not None else declared.group(3)
+            if declared.group(1) in _BUILT_IN_ENTITIES:
+                raise unsafe
+            entities.setdefault(declared.group(1), value)  # XML keeps the first declaration
+            if len(entities) > MAX_SVG_ENTITIES or sum(len(v) for v in entities.values()) > 20_000:
+                raise unsafe
+            pos = declared.end()
+        pos = _XML_SPACE.match(text, pos).end()
+    if not text.startswith(">", pos):
+        raise cannot_check
+    rest = text[:start] + text[pos + 1:]
+    if re.search(r"<!(doctype|entity)", rest, re.I):
+        raise cannot_check
+    if not entities:
+        return rest
+    budget = [MAX_SVG_BYTES - len(rest)]
+
+    def expand(ref):
+        value = entities.get(ref.group(1))
+        if value is None:
+            return ref.group(0)  # &amp; and the other built-in references, or an error for the parser
+        budget[0] -= len(value) - len(ref.group(0))
+        if budget[0] < 0:
+            raise _SvgRefused("with XML entities that make it too large to draw safely")
+        return value
+
+    return _fill_entities(rest, expand)
+
+
+class _LimitedTreeBuilder:
+    """A TreeBuilder that refuses the element past MAX_SVG_ELEMENTS, or past
+    MAX_SVG_DEPTH under the root, before it builds that element."""
+
+    def __init__(self):
+        self.builder = ElementTree.TreeBuilder()
+        self.count = 0
+        self.depth = 0
+        self.root = None
+
+    def start(self, tag, attrs):
+        self.count += 1
+        self.depth += 1
+        if self.count > MAX_SVG_ELEMENTS:
+            raise _SvgRefused("with too many parts for the ad builder to draw safely")
+        if self.depth > MAX_SVG_DEPTH + 1:  # the root, then MAX_SVG_DEPTH levels, as in _SvgRenderer.walk
+            raise _SvgRefused("with shapes nested too deeply")
+        element = self.builder.start(tag, attrs)
+        if self.root is None:
+            self.root = element
+        return element
+
+    def end(self, tag):
+        self.depth -= 1
+        return self.builder.end(tag)
+
+    def data(self, data):
+        self.builder.data(data)
+
+    def close(self):
+        return self.builder.close()
+
+
+def _parse_svg(text):
+    """Parse the SVG text. The element and depth limits apply while the parser reads,
+    so a file with a million empty elements never builds a million-element tree."""
+    target = _LimitedTreeBuilder()
+    parser = ElementTree.XMLParser(target=target)
+    parser.feed(text)
+    parser.close()
+    root = target.root
+    if root is None:
+        raise ElementTree.ParseError("no element")
+    return root
 
 
 def _local(tag):
@@ -1244,10 +1406,10 @@ def render_svg(data, where, fix):
     except (UnicodeDecodeError, LookupError):
         raise InputProblem(f"{where} is an SVG file that I could not read. It may be damaged. {fix}")
     try:
-        _check_doctype(text)
+        text = _resolve_doctype(text)
         try:
-            root = ElementTree.fromstring(text)
-        except ElementTree.ParseError:
+            root = _parse_svg(text)
+        except (ElementTree.ParseError, UnicodeError, ValueError):
             raise InputProblem(f"{where} is an SVG file that I could not read. It may be damaged. {fix}")
         name, is_svg = _local(root.tag)
         if name != "svg" or not is_svg:
@@ -1280,6 +1442,8 @@ def _gunzip_limited(data):
         return None
     if len(out) > MAX_SVG_BYTES or unzip.unconsumed_tail:
         raise ValueError("too large")
+    if not unzip.eof or unzip.unused_data:
+        return None  # a cut-off stream, or data after it: treat it as damaged
     return out
 
 
