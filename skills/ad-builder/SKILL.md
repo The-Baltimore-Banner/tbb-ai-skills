@@ -37,7 +37,10 @@ items in one message.
    - If they do not have it, you can look for the advertiser's website and tell
      them where the logo is. They save it and upload it. You cannot download it
      yourself.
-   - If the logo is an SVG, PDF, or Illustrator file, ask for a PNG or JPG.
+   - An SVG logo works. Give the file to the script as it is. Do not convert it
+     yourself. If the script cannot draw the SVG, for example because it has text
+     or a color gradient, it says why. Then ask for a PNG or JPG.
+   - If the logo is a PDF or Illustrator file, ask for a PNG, JPG, or SVG.
    - If there is no logo, the ads can show the advertiser's name in its place.
      Tell the seller this before you build.
 3. **The message.** Ask what the ad is about: the offer, the event, or the

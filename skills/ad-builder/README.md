@@ -62,6 +62,28 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   - The set is all or nothing. If one size fails, the script publishes no files.
   - `manifest.json` in each set records the inputs, where each one came from,
     and the encoder setting and byte count of each file.
+- **SVG logos.** `build_ads.py` draws an SVG logo itself, with the Python
+  standard library and Pillow, and then treats it as a PNG logo. Why its own
+  renderer: the sandboxes cannot install software, and the converters are not
+  the same on each platform. The ChatGPT sandbox has Inkscape, ImageMagick, and
+  librsvg (probe of 2026-11-18), but the claude.ai sandbox is not probed for
+  them, and a system converter can change or go away without notice. The
+  built-in renderer needs no system program, and both platforms get the same
+  files and the same result. It draws the shapes that logos use, and it
+  refuses, with a reason, the features that it does not draw.
+  - The XML parser never sees a document type. The script removes it, and puts
+    the value of each plain-text entity in place of its references, in text and
+    in attribute values only, up to the 5 MB text limit. A value can hold only
+    letters, digits, spaces, and URL characters. The script refuses any other
+    declaration. So entity expansion and external entities cannot run.
+  - The parser stops at the element that goes past 10,000 elements or past 64
+    levels, before it builds that element.
+  - The script does not follow any link in the file.
+  - Checked on 2026-11-12 against cairosvg 2.9.1 on 13 test drawings and the
+    Gaylord Hotels logo: the mean color difference was under 1 of 255.
+  - An independent review (Azure GPT, 2026-11-18) found the entity-expansion,
+    tree-size, and CDATA-substitution gaps in the first versions. They are fixed
+    and tested.
 - [`assets/fonts/`](assets/fonts/) holds one font per built-in style, each
   under the SIL Open Font License 1.1, with its license file next to it. The
   ads look the same in every sandbox, whatever fonts the sandbox has.
@@ -127,8 +149,14 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
 - **ChatGPT does not show the plugin icon.** The web upload ignores the icon
   fields of the manifest, and shows "Developer" as the person who uploaded.
   `chatgpt/PUBLISH.md` lists which fields it reads.
-- **SVG, PDF, and Illustrator logos do not work.** The seller must send a PNG or
-  JPG.
+- **PDF and Illustrator logos do not work.** The seller must send a PNG, a JPG,
+  or an SVG.
+- **Some SVG logos do not work.** The script draws an SVG logo with its own
+  small renderer (BBA1-4932). It refuses an SVG that has text stored as letters,
+  a gradient, a pattern, a filter, a mask, dashed lines, an embedded picture, or
+  a reused shape, and it says which one. Then the seller sends a PNG or JPG. One
+  outline that crosses itself is filled by the even-odd rule, and stroke corners
+  are drawn rounded. Edges can be up to about 1/8 pixel bolder than in a browser.
 - **SharePoint is optional.** It works only when an Owner has added the
   Microsoft 365 connector and a Microsoft admin has granted consent. Without it,
   the skill writes copy from what the seller and the advertiser's website give.

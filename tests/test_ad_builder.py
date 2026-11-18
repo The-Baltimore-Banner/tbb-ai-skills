@@ -12,6 +12,7 @@ import os
 import random
 import re
 import subprocess
+import struct
 import sys
 import zipfile
 
@@ -847,7 +848,8 @@ def test_missing_photo_file(tmp_path):
         ({"path": "p.jpg"}, "only a photo that the seller uploads"),
         ({"path": "", "source": "supplied"}, "file path"),
         ({"path": "p.jpg", "source": "supplied", "focus": "middle"}, "focus must be one of"),
-        ({"path": "p.jpg", "source": "supplied", "url": "x"}, "does not know"),
+        ({"path": "p.jpg", "source": "supplied", "url": "x"}, "must be a web address"),
+        ({"path": "p.jpg", "source": "supplied", "link": "x"}, "does not know"),
     ],
 )
 def test_bad_photo_requests(photo, phrase):
@@ -1291,3 +1293,579 @@ def test_italic_only_font_warns(tmp_path, monkeypatch):
     monkeypatch.setattr(build_ads, "font_facts", lambda data: {**real(data), "italic": True})
     result = build_ads.build(request(font=upload(tmp_path, "ZillaSlab-Regular.ttf")), str(tmp_path / "out"))
     assert any("only italic faces" in w for w in result["warnings"])
+
+
+# ---------------------------------------------------------------- images from the advertiser's website (BBA1-4923)
+
+
+def raw_found(path, **logo):
+    """A raw request whose logo the assistant got from the web."""
+    raw = {
+        "advertiser": "Chesapeake Plumbing",
+        "copy": {"headline": {"text": "Fast plumbing help", "source": "drafted"}, "cta": {"text": "Call now", "source": "drafted"}},
+        "logo": {"path": path, "source": "found", **logo},
+    }
+    return raw
+
+
+def test_found_logo_needs_its_url(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.normalize_request(raw_found(logo, detail="the advertiser's website"))
+    assert "address of the image file" in str(problem.value)
+
+
+@pytest.mark.parametrize("url", ["ftp://example.com/logo.png", "javascript:alert(1)", "https://", "https://exa mple.com/l.png", 42, "www.example.com/logo.png"])
+def test_found_logo_url_must_be_a_web_address(tmp_path, url):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.normalize_request(raw_found(logo, url=url))
+    assert "must be a web address" in str(problem.value)
+
+
+def test_found_logo_url_goes_into_provenance_and_manifest(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    url = "https://www.example.com/resourcefiles/logo.png?version=2"
+    req = build_ads.normalize_request(raw_found(logo, url=url))
+    result = build_ads.build(req, str(tmp_path / "out"))
+    assert result["provenance"]["logo"] == {"source": "found", "detail": "from the web", "url": url}
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["provenance"]["logo"]["url"] == url
+
+
+def test_supplied_photo_can_name_its_url(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    url = "https://www.example.com/hero.jpg"
+    photo = {"path": photo_like(str(tmp_path / "p.jpg")), "source": "supplied", "detail": "saved by the seller", "url": url}
+    result = build_ads.build(request(logo, photo), str(tmp_path / "out"))
+    assert result["provenance"]["photo"]["url"] == url
+
+
+def test_supplied_logo_has_no_url_by_default(tmp_path):
+    result = build_ads.build(request(flat_logo(str(tmp_path / "logo.png"))), str(tmp_path / "out"))
+    assert "url" not in result["provenance"]["logo"]
+
+
+def test_found_webp_logo_works(tmp_path):
+    path = str(tmp_path / "logo")  # a web download often has no extension
+    Image.open(flat_logo(str(tmp_path / "l.png"))).save(path, "WEBP", lossless=True)
+    req = build_ads.normalize_request(raw_found(path, url="https://www.example.com/logo.webp"))
+    result = build_ads.build(req, str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["format"] == "WEBP"
+
+
+def _avif_supported():
+    try:
+        from PIL import features
+        return bool(features.check("avif"))
+    except Exception:
+        return False
+
+
+@pytest.mark.skipif(not _avif_supported(), reason="this Pillow cannot read AVIF")
+def test_found_avif_logo_works_when_pillow_reads_avif(tmp_path):
+    path = str(tmp_path / "logo.avif")
+    Image.open(flat_logo(str(tmp_path / "l.png"))).save(path, "AVIF", quality=100)
+    req = build_ads.normalize_request(raw_found(path, url="https://www.example.com/logo.avif"))
+    result = build_ads.build(req, str(tmp_path / "out"))
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["format"] == "AVIF"
+
+
+def _ftyp(major, *compatible):
+    body = major + b"\x00\x00\x00\x00" + b"".join(compatible)
+    return struct.pack(">I", 8 + len(body)) + b"ftyp" + body + b"\x00" * 64
+
+
+def test_avif_that_pillow_cannot_read_gets_a_named_message(tmp_path, monkeypatch):
+    """The workspace has no AVIF reader: Image.open fails as it does on Pillow 8.2."""
+    path = _bad(tmp_path, "logo.avif", _ftyp(b"avif", b"mif1", b"avif", b"miaf"))
+    real_open = build_ads.Image.open
+
+    def no_avif(fp, *args, **kwargs):
+        with open(fp, "rb") as handle:
+            if handle.read(12)[4:8] == b"ftyp":
+                raise build_ads.Image.UnidentifiedImageError("no AVIF plugin")
+        return real_open(fp, *args, **kwargs)
+
+    monkeypatch.setattr(build_ads.Image, "open", no_avif)
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(path), str(tmp_path / "out"))
+    assert "AVIF image" in str(problem.value)
+    assert "Send it as a PNG or JPG" in str(problem.value)
+
+
+@pytest.mark.parametrize(
+    "head,is_avif",
+    [
+        (_ftyp(b"avif", b"mif1", b"miaf"), True),
+        (_ftyp(b"avis", b"msf1", b"avis"), True),
+        (_ftyp(b"mif1", b"mif1", b"avif", b"miaf"), True),
+        (_ftyp(b"heic", b"mif1", b"heic"), False),
+        (_ftyp(b"mif1", b"mif1", b"heic"), False),
+        (_ftyp(b"mif1", b"mif1", b"heix", b"avif"), False),
+        (_ftyp(b"isom", b"isom", b"mp41"), False),
+        (b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, False),
+    ],
+)
+def test_avif_is_told_apart_from_heic_by_its_brands(head, is_avif):
+    assert build_ads.is_avif(head) is is_avif
+
+
+def test_damaged_avif_gets_a_named_message(tmp_path):
+    path = _bad(tmp_path, "logo", _ftyp(b"avif", b"mif1", b"avif") + b"not really an image")
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(path), str(tmp_path / "out"))
+    assert "AVIF" in str(problem.value)
+
+
+@pytest.mark.parametrize(
+    "name,data,phrase",
+    [
+        ("gaylord-hotel-logo.svg", b'<svg width="328" height="42" xmlns="http://www.w3.org/2000/svg"></svg>', "logo from the website is an SVG file"),
+        ("logo", b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', "logo from the website is an SVG file"),
+        ("logo.pdf", b"%PDF-1.4 ...", "logo from the website is a PDF"),
+        ("logo.png", b"\x89PNG\r\n\x1a\n not really a png", "could not open the logo file from the website"),
+    ],
+)
+def test_found_logo_problems_tell_the_seller_to_upload(tmp_path, name, data, phrase):
+    req = build_ads.normalize_request(raw_found(_bad(tmp_path, name, data), url="https://www.example.com/logo"))
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(req, str(tmp_path / "out"))
+    message = str(problem.value)
+    assert phrase in message
+    assert "upload it here" in message
+    assert "Send it as" not in message
+    assert published(tmp_path / "out") == []
+
+
+def test_supplied_svg_without_a_size_says_so(tmp_path):
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(_bad(tmp_path, "logo.svg", b"<svg></svg>")), str(tmp_path / "out"))
+    assert str(problem.value) == "The logo is an SVG file with no size (no viewBox, width, or height). Send it as a PNG or JPG."
+
+
+# ---------------------------------------------------------------- SVG logos (BBA1-4932)
+
+SVG_HEAD = '<svg xmlns="http://www.w3.org/2000/svg" '
+
+# Shapes that a Pillow drawing can repeat exactly: (SVG markup, Pillow drawing in viewBox units).
+SVG_SCENE = (
+    SVG_HEAD + 'viewBox="0 0 300 100" width="300" height="100">'
+    '<rect x="10" y="10" width="80" height="80" fill="#C8102E"/>'
+    '<circle cx="150" cy="50" r="40" fill="#1F3A5F"/>'
+    '<g transform="translate(200 10)"><polygon points="0,80 45,0 90,80" fill="#E8AA54"/></g>'
+    '</svg>'
+)
+
+
+def draw_scene(width):
+    """The SVG_SCENE shapes, drawn by Pillow at 4x and reduced, `width` pixels wide."""
+    k = width / 300 * 4
+    big = Image.new("RGBA", (round(300 * k), round(100 * k)), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(big)
+    draw.rectangle([10 * k, 10 * k, 90 * k, 90 * k], fill=(0xC8, 0x10, 0x2E, 255))
+    draw.ellipse([110 * k, 10 * k, 190 * k, 90 * k], fill=(0x1F, 0x3A, 0x5F, 255))
+    draw.polygon([(200 * k, 90 * k), (245 * k, 10 * k), (290 * k, 90 * k)], fill=(0xE8, 0xAA, 0x54, 255))
+    return big.resize((width, round(width / 3)), Image.BOX)
+
+
+def mean_difference(a, b):
+    """Mean per-channel difference (0-255) of two RGBA images over white."""
+    def flat(im):
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        bg.alpha_composite(im.convert("RGBA"))
+        return bg.convert("RGB")
+    stat = ImageStat.Stat(ImageChops.difference(flat(a), flat(b)))
+    return sum(stat.mean) / 3
+
+
+def svg_file(tmp_path, markup, name="logo.svg"):
+    path = tmp_path / name
+    path.write_bytes(markup.encode("utf-8") if isinstance(markup, str) else markup)
+    return str(path)
+
+
+def svg_problem(tmp_path, markup, name="logo.svg", found=False):
+    path = svg_file(tmp_path, markup, name)
+    req = build_ads.normalize_request(raw_found(path, url="https://www.example.com/logo.svg")) if found else request(path)
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(req, str(tmp_path / "out"))
+    assert published(tmp_path / "out") == []
+    return str(problem.value)
+
+
+def test_svg_logo_matches_a_pillow_drawing_of_the_same_shapes(tmp_path):
+    image, facts = build_ads.open_image(svg_file(tmp_path, SVG_SCENE), "logo")
+    assert image.size == (1200, 400)
+    assert facts["format"] == "SVG"
+    # Tolerance: the edges are smoothed in slightly different ways.
+    assert mean_difference(image, draw_scene(1200)) < 1.0
+
+
+def test_svg_ad_set_matches_the_ad_set_from_a_png_of_the_logo(tmp_path):
+    png = str(tmp_path / "logo.png")
+    draw_scene(1200).save(png)
+    from_png = build_ads.build(request(png), str(tmp_path / "png"))
+    from_svg = build_ads.build(request(svg_file(tmp_path, SVG_SCENE)), str(tmp_path / "svg"))
+    for a, b in zip(from_png["files"], from_svg["files"]):
+        assert a["size"] == b["size"]
+        # Tolerance: the two logos differ only at the smoothed edges, and each ad is
+        # then saved at or under the byte limit.
+        assert mean_difference(Image.open(a["path"]), Image.open(b["path"])) < 2.0, a["size"]
+
+
+def test_svg_logo_records_svg_and_the_drawn_size(tmp_path):
+    url = "https://www.example.com/brand/logo.svg"
+    req = build_ads.normalize_request(raw_found(svg_file(tmp_path, SVG_SCENE), url=url))
+    result = build_ads.build(req, str(tmp_path / "out"))
+    assert result["provenance"]["logo"] == {
+        "source": "found", "detail": "from the web", "url": url, "format": "SVG", "rasterized_pixels": [1200, 400],
+    }
+    manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
+    assert manifest["logo"]["format"] == "SVG"
+    assert manifest["logo"]["rasterized_pixels"] == [1200, 400]
+
+
+# The features of the Gaylord Hotels logo (the BBA1-4923 request): fill="none" on the
+# root, width and height with a viewBox, and filled paths of absolute M, L, H, V, C,
+# and Z commands, with letter holes made by outlines that run the other way.
+GAYLORD_LIKE = (
+    '<svg width="328" height="42" viewBox="0 0 328 42" fill="none" xmlns="http://www.w3.org/2000/svg">'
+    '<path d="M20 2C31 2 40 11 40 21C40 31 31 40 20 40C9 40 0 31 0 21C0 11 9 2 20 2Z'
+    'M20 10C14 10 9 15 9 21C9 27 14 32 20 32C26 32 31 27 31 21C31 15 26 10 20 10Z" fill="#E8AA54"/>'
+    '<path d="M60 2H80V10H68V17H78V25H68V40H60V2Z" fill="#E8AA54"/>'
+    '<path d="M100 2L120 40H110L100 20L90 40H80L100 2Z" fill="#E8AA54"/>'
+    '</svg>'
+)
+
+
+def test_gaylord_like_svg_draws_its_letter_holes(tmp_path):
+    image, _ = build_ads.open_image(svg_file(tmp_path, GAYLORD_LIKE), "logo")
+    k = image.width / 328
+    assert image.size == (1200, round(42 * k))
+    assert image.getpixel((round(20 * k), round(21 * k)))[3] == 0  # the hole of the "O"
+    ring = image.getpixel((round(4 * k), round(21 * k)))
+    assert ring[3] == 255 and ring[:3] == (0xE8, 0xAA, 0x54)
+    assert image.getpixel((round(64 * k), round(30 * k)))[:3] == (0xE8, 0xAA, 0x54)  # the stem of the "F"
+    assert image.getpixel((round(74 * k), round(30 * k)))[3] == 0  # beside the stem
+    result = build_ads.build(request(svg_file(tmp_path, GAYLORD_LIKE)), str(tmp_path / "out"))
+    assert len(result["files"]) == 5
+
+
+@pytest.mark.skipif(not os.environ.get("AD_BUILDER_GAYLORD_SVG"), reason="set AD_BUILDER_GAYLORD_SVG to a saved copy of the Gaylord Hotels logo")
+def test_real_gaylord_logo(tmp_path):
+    """The Gaylord Hotels logo is not in the repo (the brand's terms are not clear), so this test needs a local copy."""
+    path = os.environ["AD_BUILDER_GAYLORD_SVG"]
+    image, facts = build_ads.open_image(path, "logo")
+    assert facts["format"] == "SVG" and image.size == (1200, 154)
+    alpha = image.getchannel("A")
+    coverage = sum(alpha.histogram()[128:]) / (image.width * image.height)
+    # cairosvg covers 0.143 of this image (measured 2026-11-12). Pillow fills edge samples, so ours is a little bolder.
+    assert 0.135 < coverage < 0.155, coverage
+    result = build_ads.build(request(path), str(tmp_path / "out"))
+    assert build_ads.parse_hex(json.load(open(os.path.join(result["folder"], "manifest.json")))["colors"]["accent"], "a") \
+        == pytest.approx((0xE8, 0xAA, 0x54), abs=12)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        # Illustrator: a comment first, the SVG 1.1 DOCTYPE, plain-text entities, and a class rule.
+        '<?xml version="1.0" encoding="utf-8"?>\n<!-- Generator: Adobe Illustrator 24.0.0 -->\n'
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n'
+        '\t<!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/">\n\t<!ENTITY ns_ai "http://ns.adobe.com/AdobeIllustrator/10.0/">\n]>\n'
+        '<svg version="1.1" xmlns:x="&ns_extend;" xmlns:i="&ns_ai;" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" '
+        'style="enable-background:new 0 0 100 100;"><style type="text/css">.st0{fill:#1F3A5F;}</style>'
+        '<polygon class="st0" points="50,5 95,95 5,95 "/></svg>',
+        # Figma: a clip path that covers the whole drawing.
+        SVG_HEAD + 'width="100" height="100" viewBox="0 0 100 100" fill="none"><g clip-path="url(#clip0)">'
+        '<path d="M10 10h80v80H10z" fill="#C8102E"/></g><defs><clipPath id="clip0"><rect width="100" height="100" fill="white"/>'
+        '</clipPath></defs></svg>',
+        # Strokes, arcs with compact flags, quadratic curves, and opacity.
+        SVG_HEAD + 'viewBox="0 0 100 100"><path d="M10 50a20 20 0 1140 0" stroke="#000" stroke-width="4" fill="none"/>'
+        '<path d="M50 90q20-40 40 0z" fill="red" opacity="0.5"/><line x1="0" y1="0" x2="100" y2="100" stroke="blue"/></svg>',
+        # Editor data in other name spaces, and an unused gradient in defs.
+        SVG_HEAD + 'xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" viewBox="0 0 10 10">'
+        '<sodipodi:namedview pagecolor="#fff"/><defs><linearGradient id="g"><stop offset="0"/></linearGradient></defs>'
+        '<rect width="10" height="5" fill="#000"/></svg>',
+    ],
+)
+def test_common_svg_exports_work(tmp_path, markup):
+    result = build_ads.build(request(svg_file(tmp_path, markup)), str(tmp_path / "out"))
+    assert len(result["files"]) == 5
+
+
+def test_svg_in_utf16_and_without_an_svg_name(tmp_path):
+    path = svg_file(tmp_path, "﻿".encode("utf-16-le") + SVG_SCENE.encode("utf-16-le"), name="logo")
+    image, facts = build_ads.open_image(path, "logo")
+    assert facts["format"] == "SVG" and mean_difference(image, draw_scene(1200)) < 1.0
+
+
+def test_svgz_works_with_or_without_its_name(tmp_path):
+    import gzip
+
+    for name in ("logo.svgz", "download"):
+        image, facts = build_ads.open_image(svg_file(tmp_path, gzip.compress(SVG_SCENE.encode()), name), "logo")
+        assert facts["format"] == "SVG" and mean_difference(image, draw_scene(1200)) < 1.0
+
+
+def test_svgz_bomb_is_refused(tmp_path):
+    import gzip
+
+    bomb = gzip.compress(SVG_HEAD.encode() + b'viewBox="0 0 1 1">' + b" " * 6_000_000 + b"</svg>")
+    assert len(bomb) < 20_000
+    message = svg_problem(tmp_path, bomb, "logo.svgz")
+    assert "too large when unpacked" in message
+
+
+def test_damaged_svgz_is_named(tmp_path):
+    assert "could not read" in svg_problem(tmp_path, b"\x1f\x8b\x08\x00 not really gzip", "logo.svgz")
+
+
+@pytest.mark.parametrize(
+    "markup,phrase",
+    [
+        # External references: refused, never fetched.
+        (SVG_HEAD + 'viewBox="0 0 10 10"><image href="https://example.com/x.png" width="10" height="10"/></svg>', "embedded picture"),
+        (SVG_HEAD + 'xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 10 10"><use xlink:href="https://example.com/a.svg#b"/></svg>', "reused shape"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><style>@import url(https://example.com/a.css);</style><rect width="9" height="9"/></svg>', "style sheet rule"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9" fill="url(https://example.com/a.svg#g)"/></svg>', "gradient or a pattern"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9" clip-path="url(https://example.com/a.svg#c)"/></svg>', "clip path it cannot read"),
+        # XML entities and document types.
+        ('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;">]>'
+         + SVG_HEAD + 'viewBox="0 0 10 10"><desc>&b;</desc><rect width="9" height="9"/></svg>', "entity declarations"),
+        ('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
+         + SVG_HEAD + 'viewBox="0 0 10 10"><desc>&xxe;</desc><rect width="9" height="9"/></svg>', "entity declarations"),
+        ('<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY % p SYSTEM "https://example.com/x.dtd"> %p;]>'
+         + SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9"/></svg>', "entity declarations"),
+        # Sizes.
+        (SVG_HEAD + 'viewBox="0 0 1e12 1e12"><rect width="9" height="9"/></svg>', "viewBox it cannot read"),
+        (SVG_HEAD + 'viewBox="0 0 100000 1"><rect width="9" height="1"/></svg>', "long and thin"),
+        (SVG_HEAD + 'width="100%" height="100%"><rect width="9" height="9"/></svg>', "no size"),
+        (SVG_HEAD + 'viewBox="0 0 10 10">' + "<g>" * 70 + '<rect width="9" height="9"/>' + "</g>" * 70 + "</svg>", "nested too deeply"),
+        (SVG_HEAD + 'viewBox="0 0 10 10">' + "<g/>" * 10_001 + "</svg>", "too many parts"),
+        # Features the renderer does not draw.
+        (SVG_HEAD + 'viewBox="0 0 10 10"><text x="0" y="9">Acme</text></svg>', "font may be missing"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><defs><linearGradient id="g"/></defs><rect width="9" height="9" fill="url(#g)"/></svg>', "gradient"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9" filter="url(#f)"/></svg>', "filter effect"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9" style="mask:url(#m)"/></svg>', "a mask"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><path d="M0 5H10" stroke="#000" stroke-dasharray="2 1"/></svg>', "dashed lines"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><blink/></svg>', "a part it does not know"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><style>g rect{fill:red}</style><rect width="9" height="9"/></svg>', "selector"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><path d="M0 0 L 5 Q"/></svg>', "path it cannot read"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9" fill="#nothex"/></svg>', "color it cannot read"),
+        # Nothing to draw, and not SVG at all.
+        (SVG_HEAD + 'viewBox="0 0 10 10" fill="none"><rect width="9" height="9"/></svg>', "nothing to draw"),
+        ('<?xml version="1.0"?><html><body/></html>', "not an SVG image"),
+        (SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9"></svg>', "could not read"),
+    ],
+)
+def test_svg_that_cannot_be_drawn_safely_is_refused_in_plain_words(tmp_path, monkeypatch, markup, phrase):
+    import socket
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("the SVG renderer tried to use the network")
+
+    monkeypatch.setattr(socket.socket, "connect", no_network)
+    monkeypatch.setattr(socket, "getaddrinfo", no_network)
+    message = svg_problem(tmp_path, markup)
+    assert phrase in message
+    assert message.startswith("The logo is") or message.startswith("I could not")
+    assert message.endswith("Send it as a PNG or JPG.")
+
+
+def test_svg_detail_and_work_limits(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_ads, "MAX_SVG_POINTS", 100)
+    assert "too much detail" in svg_problem(tmp_path, SVG_SCENE)
+    monkeypatch.setattr(build_ads, "MAX_SVG_POINTS", 2_000_000)
+    monkeypatch.setattr(build_ads, "MAX_SVG_WORK", 1_000_000)
+    assert "reasonable time" in svg_problem(tmp_path, SVG_SCENE)
+
+
+def test_huge_svg_width_and_height_still_draw_at_the_fixed_size(tmp_path):
+    markup = SVG_HEAD + 'width="1000000000" height="500000000"><rect width="500000000" height="500000000" fill="#000"/></svg>'
+    image, facts = build_ads.open_image(svg_file(tmp_path, markup), "logo")
+    assert image.size == (1200, 600)
+
+
+def test_found_svg_that_cannot_be_drawn_tells_the_seller_to_upload(tmp_path):
+    markup = SVG_HEAD + 'viewBox="0 0 10 10"><text>Acme</text></svg>'
+    message = svg_problem(tmp_path, markup, found=True)
+    assert message.startswith("The logo from the website is an SVG file with text")
+    assert message.endswith("save the logo as a PNG or JPG and upload it here.")
+
+
+def test_svg_photo_is_still_refused(tmp_path):
+    logo = flat_logo(str(tmp_path / "logo.png"))
+    photo = {"path": svg_file(tmp_path, SVG_SCENE, "photo.svg"), "source": "supplied"}
+    with pytest.raises(build_ads.InputProblem) as problem:
+        build_ads.build(request(logo, photo), str(tmp_path / "out"))
+    assert "drawing, not a photo" in str(problem.value)
+
+
+# ---------------------------------------------------------------- SVG input limits (security review, 2026-11-18)
+
+
+def _entity_bomb(external_id, value_len, refs):
+    return (
+        f'<!DOCTYPE svg{external_id} [\n<!ENTITY a "{"A" * value_len}">\n]>\n'
+        + SVG_HEAD + 'viewBox="0 0 10 10"><desc>' + "&a;" * refs + '</desc><rect width="9" height="9"/></svg>'
+    ).encode()
+
+
+@pytest.mark.parametrize("external_id", ["", ' SYSTEM ">"', " PUBLIC \"-//x>y//EN\" 'z>w'"])
+def test_svg_entity_expansion_is_limited(tmp_path, monkeypatch, external_id):
+    """Plain-text entities used many times: the filled-in text is capped. A '>' in the
+    external id must not hide the entity declarations from the check."""
+    monkeypatch.setattr(build_ads, "MAX_SVG_BYTES", 200_000)
+    message = svg_problem(tmp_path, _entity_bomb(external_id, 1000, 300))
+    assert "too large to draw safely" in message
+
+
+def test_svg_entities_are_filled_in_by_the_script(tmp_path):
+    """The parser never sees the document type: a used entity still works."""
+    markup = (
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n'
+        '<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n<!ENTITY red "#C8102E">\n]>\n'
+        '<svg xmlns="&ns_svg;" viewBox="0 0 10 10"><rect width="10" height="10" fill="&red;"/></svg>'
+    )
+    image, facts = build_ads.open_image(svg_file(tmp_path, markup), "logo")
+    assert facts["format"] == "SVG"
+    assert image.getpixel((image.width // 2, image.height // 2))[:3] == (0xC8, 0x10, 0x2E)
+
+
+@pytest.mark.parametrize(
+    "decl",
+    [
+        "<!ENTITY q 'say \"hi\"'>",  # a quote could close an attribute when filled in
+        '<!ENTITY a "x"><!ELEMENT svg ANY>',  # another kind of declaration
+        '<!ENTITY a "x"> <!-- unclosed',
+    ],
+)
+def test_svg_document_type_other_than_plain_entities_is_refused(tmp_path, decl):
+    markup = f"<!DOCTYPE svg [{decl}]>" + SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9"/></svg>'
+    message = svg_problem(tmp_path, markup.encode())
+    assert "document type" in message or "entity declarations" in message
+
+
+def test_svg_element_limit_stops_the_parser_early(tmp_path):
+    """Too many elements is found while parsing: the malformed end of the file is never reached."""
+    markup = SVG_HEAD + 'viewBox="0 0 10 10">' + "<g/>" * (build_ads.MAX_SVG_ELEMENTS + 5) + "<broken"
+    assert "too many parts" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svg_depth_limit_stops_the_parser_early(tmp_path):
+    markup = SVG_HEAD + 'viewBox="0 0 10 10">' + "<g>" * (build_ads.MAX_SVG_DEPTH + 5) + "<broken"
+    assert "nested too deeply" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svgz_with_trailing_data_is_refused(tmp_path):
+    import gzip
+    data = gzip.compress(SVG_SCENE.encode()) + b"trailing bytes"
+    assert "could not read" in svg_problem(tmp_path, data, "logo.svgz")
+
+
+def test_svgz_cut_off_is_refused(tmp_path):
+    import gzip
+    data = gzip.compress(SVG_SCENE.encode())[:-8]  # no gzip trailer
+    assert "could not read" in svg_problem(tmp_path, data, "logo.svgz")
+
+
+@pytest.mark.parametrize("encoding", ["rot13", "utf-7", "utf-16"])
+def test_svg_with_an_unusual_declared_encoding_is_refused(tmp_path, encoding):
+    markup = f'<?xml version="1.0" encoding="{encoding}"?>' + SVG_SCENE
+    assert "could not read" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svg_utf16_lone_surrogate_is_refused_cleanly(tmp_path):
+    data = (b"\xff\xfe" + (SVG_HEAD + 'viewBox="0 0 10 10"><desc>').encode("utf-16-le") + b"\x00\xd8"
+            + '</desc><rect width="9" height="9"/></svg>'.encode("utf-16-le"))
+    assert "could not read" in svg_problem(tmp_path, data)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "<![CDATA[&x;]><image href=\"https://example.invalid/x.png\" width=\"9\" height=\"9\"/><![CDATA[ignored]]>",
+        "<?p &x;><image href=\"https://example.invalid/x.png\" width=\"9\" height=\"9\"/><?p ignored?>",
+        "<!-- &x;-><image href=\"https://example.invalid/x.png\" width=\"9\" height=\"9\"/><!-- ignored -->",
+    ],
+)
+def test_svg_entities_are_not_filled_in_where_the_parser_would_not(tmp_path, body):
+    """An entity value must not close a CDATA section, a processing instruction, or a
+    comment and turn the hidden text into markup."""
+    for value in ("]", "?", "-"):
+        markup = (f'<!DOCTYPE svg [<!ENTITY x "{value}">]>' + SVG_HEAD + 'viewBox="0 0 10 10">'
+                  + body + '<rect width="9" height="9"/></svg>')
+        try:
+            image, _ = build_ads.open_image(svg_file(tmp_path, markup), "logo")
+        except build_ads.InputProblem as problem:
+            assert "embedded picture" not in str(problem)
+            continue
+        assert image.getchannel("A").getbbox() is not None
+
+
+def test_svg_hidden_markup_stays_hidden_with_a_url_safe_value(tmp_path):
+    """With the tokenizer, a reference inside CDATA is left as text even for an allowed value."""
+    markup = ('<!DOCTYPE svg [<!ENTITY x "abc">]>' + SVG_HEAD + 'viewBox="0 0 10 10">'
+              '<desc><![CDATA[&x; <image href="https://example.invalid/x.png"/>]]></desc><rect width="9" height="9" fill="#C8102E"/></svg>')
+    image, facts = build_ads.open_image(svg_file(tmp_path, markup), "logo")
+    assert facts["format"] == "SVG"
+
+
+@pytest.mark.parametrize("name", ["amp", "lt", "quot"])
+def test_svg_built_in_entities_cannot_be_redefined(tmp_path, name):
+    markup = f'<!DOCTYPE svg [<!ENTITY {name} "x">]>' + SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9"/></svg>'
+    assert "entity declarations" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svg_element_limit_applies_before_the_element_is_built(monkeypatch):
+    built = []
+    real_start = build_ads.ElementTree.TreeBuilder.start
+
+    class Counting(build_ads.ElementTree.TreeBuilder):
+        def start(self, tag, attrs):
+            built.append(tag)
+            return real_start(self, tag, attrs)
+
+    monkeypatch.setattr(build_ads.ElementTree, "TreeBuilder", Counting)
+    text = SVG_HEAD + 'viewBox="0 0 10 10">' + "<g/>" * 50_000 + "</svg>"
+    with pytest.raises(build_ads._SvgRefused):
+        build_ads._parse_svg(text)
+    assert len(built) == build_ads.MAX_SVG_ELEMENTS
+
+
+@pytest.mark.parametrize("unit", ['<"', "<'a", '<a b="x"', "<!--x--><?p?>"])
+def test_svg_entity_fill_in_time_grows_in_step_with_the_length(unit):
+    """Unclosed tags and quotes must not make the fill-in scan the rest of the file again and again."""
+    import time
+    head = '<!DOCTYPE svg [<!ENTITY a "x">]>' + SVG_HEAD + 'viewBox="0 0 10 10">'
+    text = (head + unit * 1_000_000)[:build_ads.MAX_SVG_BYTES]
+    started = time.perf_counter()
+    try:
+        build_ads._resolve_doctype(text)
+    except build_ads._SvgRefused:
+        pass
+    assert time.perf_counter() - started < 10
+
+
+def test_svg_entity_fill_in_keeps_raw_parts_and_fills_values():
+    fill = build_ads._fill_entities
+    expand = lambda m: {"a": "X"}.get(m.group(1), m.group(0))
+    assert fill('<p q="&a;>&a;" r=\'&a;\'>&a;</p>', expand) == '<p q="X>X" r=\'X\'>X</p>'
+    assert fill("<!-- &a; --><![CDATA[&a;]]><?pi &a;?>&a;", expand) == "<!-- &a; --><![CDATA[&a;]]><?pi &a;?>X"
+    assert fill('<p q="&a;', expand) == '<p q="&a;'
+    assert fill("&amp;&a;", expand) == "&amp;X"
+
+
+def test_svg_document_type_with_many_comments_is_checked_quickly():
+    import time
+    text = "<!DOCTYPE svg [" + "<!---->" * 600_000 + "]>" + SVG_HEAD + "/>"
+    started = time.perf_counter()
+    try:
+        build_ads._resolve_doctype(text)
+    except build_ads._SvgRefused:
+        pass
+    assert time.perf_counter() - started < 10

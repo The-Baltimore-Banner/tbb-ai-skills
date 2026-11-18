@@ -24,6 +24,7 @@ import colorsys
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -34,12 +35,14 @@ import tempfile
 import traceback
 import unicodedata
 import warnings
+import xml.etree.ElementTree as ElementTree
 import zipfile
+import zlib
 from collections import Counter
 
 try:
     import PIL
-    from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps, ImageStat
+    from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFont, ImageOps, ImageStat
 except ImportError:  # reported in plain words by check_environment()
     PIL = None
 
@@ -202,16 +205,28 @@ def _check_keys(obj, allowed, where):
         raise InputProblem(f"The request's {where} section has fields the ad builder does not know: {', '.join(extra)}.")
 
 
-def _source(obj, field, allowed=SOURCES):
+def _source(obj, field, allowed=SOURCES, detail_for_found=True):
     source = obj.get("source")
     if source not in allowed:
         raise InputProblem(f"Say where the {field} came from: one of {', '.join(allowed)}.")
     detail = obj.get("detail", "")
     if not isinstance(detail, str):
         raise InputProblem(f"The note on where the {field} came from must be text.")
-    if source == "found" and not detail.strip():
+    if detail_for_found and source == "found" and not detail.strip():
         raise InputProblem(f"The {field} was found, so say where (for example, the web address).")
     return source, " ".join(detail.split())
+
+
+def _image_url(obj, field, source):
+    """The web address an image came from. Required when the assistant found the image."""
+    url = obj.get("url")
+    if url is None:
+        if source == "found":
+            raise InputProblem(f"The {field} was found on the web, so give the address of the image file in url.")
+        return None
+    if not isinstance(url, str) or not re.fullmatch(r"https?://[^\s/]+\S*", url.strip()) or len(url.strip()) > 2000:
+        raise InputProblem(f"The {field} url must be a web address that starts with http:// or https://.")
+    return url.strip()
 
 
 def parse_hex(value, field):
@@ -260,17 +275,18 @@ def normalize_request(raw):
     if logo is None:
         request["logo"] = None
     else:
-        _check_keys(logo, ("path", "source", "detail"), "logo")
+        _check_keys(logo, ("path", "source", "detail", "url"), "logo")
         if not isinstance(logo.get("path"), str) or not logo["path"].strip():
             raise InputProblem("The logo needs a file path.")
-        source, detail = _source(logo, "logo", ("supplied", "found"))
-        request["logo"] = {"path": logo["path"], "source": source, "detail": detail}
+        source, detail = _source(logo, "logo", ("supplied", "found"), detail_for_found=False)
+        url = _image_url(logo, "logo", source)
+        request["logo"] = {"path": logo["path"], "source": source, "detail": detail, "url": url}
 
     photo = raw.get("photo")
     if photo is None:
         request["photo"] = None
     else:
-        _check_keys(photo, ("path", "source", "detail", "focus"), "photo")
+        _check_keys(photo, ("path", "source", "detail", "focus", "url"), "photo")
         if not isinstance(photo.get("path"), str) or not photo["path"].strip():
             raise InputProblem("The photo needs a file path.")
         if photo.get("source") != "supplied":
@@ -282,7 +298,8 @@ def normalize_request(raw):
         focus = photo.get("focus", "center")
         if focus not in FOCUS_POINTS:
             raise InputProblem(f"The photo focus must be one of: {', '.join(FOCUS_POINTS)}.")
-        request["photo"] = {"path": photo["path"], "source": "supplied", "detail": detail, "focus": focus}
+        url = _image_url(photo, "photo", "supplied")
+        request["photo"] = {"path": photo["path"], "source": "supplied", "detail": detail, "focus": focus, "url": url}
 
     request["font"] = normalize_font(raw.get("font"))
 
@@ -393,28 +410,1091 @@ def accent_from_logo(logo):
     return tuple(round(c / count) for c in sums[key])
 
 
+# ---------------------------------------------------------------- SVG logo
+#
+# A small SVG renderer that needs only the standard library and Pillow, because the
+# sandboxes cannot install a converter (BBA1-4932). It draws the shapes that logos
+# use: paths, rectangles, circles, ellipses, lines, polylines, and polygons, with
+# solid fills and strokes, opacity, transforms, simple <style> rules, and clip paths
+# made of shapes. It refuses what it cannot draw correctly (text, gradients,
+# patterns, filters, masks, embedded images, reused shapes), and it never fetches
+# anything: it does not follow any href or url() outside the file.
+
+SVG_NS = "http://www.w3.org/2000/svg"
+MAX_SVG_BYTES = 5_000_000  # the XML text, after a .svgz file is unzipped
+MAX_SVG_ELEMENTS = 10_000
+MAX_SVG_POINTS = 2_000_000  # outline points after the curves are flattened
+MAX_SVG_DEPTH = 64
+MAX_SVG_ENTITIES = 50
+SVG_LONG_SIDE = 1200  # the logo is drawn this many pixels on its longer side
+SVG_SUPERSAMPLE = 4  # each pixel is drawn as 4x4 samples, for smooth edges
+# The drawing work, in samples, that one file may use: about 350 full-size layers,
+# a few seconds. It stops a file with many large overlapping shapes from running long.
+MAX_SVG_WORK = 8_000_000_000
+
+# Elements that draw nothing, or that are drawn only when a supported reference
+# (a clip path) points to them.
+SVG_SKIP = {"title", "desc", "metadata", "defs", "style", "clipPath", "symbol", "linearGradient",
+            "radialGradient", "pattern", "filter", "mask", "marker", "font", "font-face"}
+SVG_SHAPES = {"path", "rect", "circle", "ellipse", "line", "polyline", "polygon"}
+SVG_REFUSED = {
+    "text": "text stored as letters, not as shapes",
+    "tspan": "text stored as letters, not as shapes",
+    "textPath": "text stored as letters, not as shapes",
+    "image": "an embedded picture",
+    "use": "a reused shape (a use element)",
+    "foreignObject": "embedded web content",
+    "script": "a script",
+    "a": "a link",
+    "switch": "conditional content",
+    "svg": "an SVG inside the SVG",
+}
+SVG_INHERITED = {"fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
+                 "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "visibility", "clip-rule", "color"}
+SVG_PROPERTIES = SVG_INHERITED | {"opacity", "display", "clip-path", "transform", "mask", "filter", "marker",
+                                  "marker-start", "marker-mid", "marker-end", "mix-blend-mode", "paint-order",
+                                  "vector-effect"}
+# A property with a value outside its harmless set changes the drawing in a way that
+# this renderer does not support.
+SVG_REFUSED_PROPERTIES = {
+    "mask": ({"none"}, "a mask"),
+    "filter": ({"none"}, "a filter effect"),
+    "marker": ({"none"}, "line markers"),
+    "marker-start": ({"none"}, "line markers"),
+    "marker-mid": ({"none"}, "line markers"),
+    "marker-end": ({"none"}, "line markers"),
+    "stroke-dasharray": ({"none", "0"}, "dashed lines"),
+    "mix-blend-mode": ({"normal"}, "a blend mode"),
+    "paint-order": ({"normal", "fill", "fill stroke", "fill stroke markers", "normal fill"}, "a changed paint order"),
+    "vector-effect": ({"none"}, "a non-scaling stroke"),
+}
+SVG_UNITS = {"": 1.0, "px": 1.0, "pt": 4 / 3, "pc": 16.0, "mm": 96 / 25.4, "cm": 96 / 2.54, "in": 96.0, "em": 16.0, "ex": 8.0}
+_SVG_NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
+
+
+class _SvgRefused(Exception):
+    """An SVG feature that the renderer does not draw.
+
+    The text completes "The logo is an SVG file that uses ...", or, when it starts
+    with "with", "The logo is an SVG file ...".
+    """
+
+
+def looks_like_svg(head):
+    """True when the first bytes of a file look like SVG text."""
+    if head.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            head = head[2:].decode("utf-16-le" if head[:2] == b"\xff\xfe" else "utf-16-be", "ignore").encode("utf-8")
+        except Exception:
+            return False
+    sniff = head.lstrip(b"\xef\xbb\xbf").lstrip().lower()
+    if sniff.startswith((b"<svg", b"<?xml", b"<!doctype svg")):
+        return True
+    return sniff.startswith(b"<!--") and b"<svg" in sniff
+
+
+# Text encodings that an SVG file may declare. Other codecs are refused.
+SVG_ENCODINGS = {"utf-8", "utf8", "us-ascii", "ascii", "iso-8859-1", "latin-1", "latin1", "windows-1252", "cp1252", "utf-16"}
+
+
+def _svg_text(data):
+    """Decode the SVG bytes to text by the BOM or the XML declaration."""
+    if data.startswith(b"\xef\xbb\xbf"):
+        return data[3:].decode("utf-8")
+    if data.startswith(b"\xff\xfe"):
+        return data[2:].decode("utf-16-le")
+    if data.startswith(b"\xfe\xff"):
+        return data[2:].decode("utf-16-be")
+    match = re.match(rb"\s*<\?xml[^>]*encoding\s*=\s*[\"']([A-Za-z0-9._-]+)[\"']", data)
+    encoding = match.group(1).decode("ascii").lower() if match else "utf-8"
+    if encoding not in SVG_ENCODINGS or encoding == "utf-16":
+        raise LookupError(encoding)  # UTF-16 needs a BOM
+    return data.decode(encoding)
+
+
+_DOCTYPE_NAME = re.compile(r"<!DOCTYPE\s+[A-Za-z_:][\w.:-]*")
+_EXTERNAL_ID = re.compile(
+    r"\s+(?:SYSTEM\s+(?:\"[^\"]*\"|'[^']*')|PUBLIC\s+(?:\"[^\"]*\"|'[^']*')\s+(?:\"[^\"]*\"|'[^']*'))"
+)
+# Only a plain-text value made of letters, digits, spaces, and URL characters. It
+# cannot hold a quote, a reference, markup, or a character that ends a comment, a
+# CDATA section, or a processing instruction ("-", "]", "?").
+_ENTITY_DECL = re.compile(
+    r"<!ENTITY\s+([A-Za-z_][\w.-]*)\s+(?:\"([A-Za-z0-9 :/._~#=+,;@!$*()]*)\"|'([A-Za-z0-9 :/._~#=+,;@!$*()]*)')\s*>"
+)
+_ENTITY_REF = re.compile(r"&([A-Za-z_][\w.-]*);")
+_BUILT_IN_ENTITIES = {"amp", "lt", "gt", "apos", "quot"}
+_XML_SPACE = re.compile(r"[ \t\r\n]*")
+# Parts of XML text that the parser copies without filling in entities.
+_XML_RAW_PARTS = (("<!--", "-->"), ("<![CDATA[", "]]>"), ("<?", "?>"))
+
+
+def _fill_entities(text, expand):
+    """Fill in entity references where the XML parser would: in character data and in
+    the quoted values inside a tag. Comments, CDATA sections, and processing
+    instructions are copied as they are. One pass over the text: every search moves
+    forward, so the time grows in step with the length. An unclosed part is copied
+    to the end as it is, and the parser then refuses it."""
+    out = []
+    i, n = 0, len(text)
+    found = {}  # the last search for each delimiter: (from, at); -1 when there is none
+
+    def after(char, start):
+        last = found.get(char)
+        if last is not None and last[0] <= start and (last[1] < 0 or last[1] >= start):
+            return last[1]  # no new search: the answer for an earlier start still holds
+        at = text.find(char, start)
+        found[char] = (start, at)
+        return at
+
+    while i < n:
+        lt = after("<", i)
+        if lt < 0:
+            out.append(_ENTITY_REF.sub(expand, text[i:]))
+            break
+        out.append(_ENTITY_REF.sub(expand, text[i:lt]))
+        for opener, closer in _XML_RAW_PARTS:
+            if text.startswith(opener, lt):
+                end = text.find(closer, lt + len(opener))
+                i = n if end < 0 else end + len(closer)
+                out.append(text[lt:i])
+                break
+        else:
+            j = lt + 1
+            while True:
+                stop = min((k for k in (after(">", j), after('"', j), after("'", j)) if k >= 0), default=-1)
+                if stop < 0:
+                    out.append(text[lt:])
+                    i = n
+                    break
+                if text[stop] == ">":
+                    out.append(text[lt:stop + 1])
+                    i = stop + 1
+                    break
+                close = after(text[stop], stop + 1)
+                if close < 0:
+                    out.append(text[lt:])
+                    i = n
+                    break
+                out.append(text[lt:stop + 1] + _ENTITY_REF.sub(expand, text[stop + 1:close]))
+                lt = close  # the closing quote starts the next piece of the tag
+                j = close + 1
+    return "".join(out)
+
+
+def _resolve_doctype(text):
+    """Remove the document type, and put each plain-text entity value in place of its references.
+
+    The XML parser then never sees a document type, so it cannot fetch or expand
+    anything. Illustrator declares a few plain-text entities for its name spaces.
+    Anything else in a document type (external or parameter entities, nested
+    references, other declarations) is refused. The text after the replacement is
+    limited to MAX_SVG_BYTES characters, which stops entity-expansion attacks.
+    """
+    start = text.find("<!DOCTYPE")
+    if start < 0:
+        if re.search(r"<!(doctype|entity)", text, re.I):
+            raise _SvgRefused("with an XML document type that the ad builder cannot check")
+        return text
+    cannot_check = _SvgRefused("with an XML document type that the ad builder cannot check")
+    unsafe = _SvgRefused("with XML entity declarations, which the ad builder does not read, for safety")
+    match = _DOCTYPE_NAME.match(text, start)
+    if not match:
+        raise cannot_check
+    pos = match.end()
+    external = _EXTERNAL_ID.match(text, pos)
+    if external:
+        pos = external.end()
+    entities = {}
+    pos = _XML_SPACE.match(text, pos).end()
+    if text.startswith("[", pos):
+        pos += 1
+        while True:
+            pos = _XML_SPACE.match(text, pos).end()
+            if text.startswith("]", pos):
+                pos += 1
+                break
+            if text.startswith("<!--", pos):
+                close = text.find("-->", pos + 4)
+                if close < 0:
+                    raise cannot_check
+                pos = close + 3
+                continue
+            declared = _ENTITY_DECL.match(text, pos)
+            if not declared:
+                raise unsafe
+            value = declared.group(2) if declared.group(2) is not None else declared.group(3)
+            if declared.group(1) in _BUILT_IN_ENTITIES:
+                raise unsafe
+            entities.setdefault(declared.group(1), value)  # XML keeps the first declaration
+            if len(entities) > MAX_SVG_ENTITIES or sum(len(v) for v in entities.values()) > 20_000:
+                raise unsafe
+            pos = declared.end()
+        pos = _XML_SPACE.match(text, pos).end()
+    if not text.startswith(">", pos):
+        raise cannot_check
+    rest = text[:start] + text[pos + 1:]
+    if re.search(r"<!(doctype|entity)", rest, re.I):
+        raise cannot_check
+    if not entities:
+        return rest
+    budget = [MAX_SVG_BYTES - len(rest)]
+
+    def expand(ref):
+        value = entities.get(ref.group(1))
+        if value is None:
+            return ref.group(0)  # &amp; and the other built-in references, or an error for the parser
+        budget[0] -= len(value) - len(ref.group(0))
+        if budget[0] < 0:
+            raise _SvgRefused("with XML entities that make it too large to draw safely")
+        return value
+
+    return _fill_entities(rest, expand)
+
+
+class _LimitedTreeBuilder:
+    """A TreeBuilder that refuses the element past MAX_SVG_ELEMENTS, or past
+    MAX_SVG_DEPTH under the root, before it builds that element."""
+
+    def __init__(self):
+        self.builder = ElementTree.TreeBuilder()
+        self.count = 0
+        self.depth = 0
+        self.root = None
+
+    def start(self, tag, attrs):
+        self.count += 1
+        self.depth += 1
+        if self.count > MAX_SVG_ELEMENTS:
+            raise _SvgRefused("with too many parts for the ad builder to draw safely")
+        if self.depth > MAX_SVG_DEPTH + 1:  # the root, then MAX_SVG_DEPTH levels, as in _SvgRenderer.walk
+            raise _SvgRefused("with shapes nested too deeply")
+        element = self.builder.start(tag, attrs)
+        if self.root is None:
+            self.root = element
+        return element
+
+    def end(self, tag):
+        self.depth -= 1
+        return self.builder.end(tag)
+
+    def data(self, data):
+        self.builder.data(data)
+
+    def close(self):
+        return self.builder.close()
+
+
+def _parse_svg(text):
+    """Parse the SVG text. The element and depth limits apply while the parser reads,
+    so a file with a million empty elements never builds a million-element tree."""
+    target = _LimitedTreeBuilder()
+    parser = ElementTree.XMLParser(target=target)
+    parser.feed(text)
+    parser.close()
+    root = target.root
+    if root is None:
+        raise ElementTree.ParseError("no element")
+    return root
+
+
+def _local(tag):
+    """The element name without its name space, and whether it is an SVG element."""
+    if not isinstance(tag, str):
+        return None, False  # a comment or a processing instruction
+    if tag.startswith("{"):
+        ns, _, name = tag[1:].partition("}")
+        return name, ns == SVG_NS
+    return tag, True
+
+
+def _numbers(text):
+    return [float(n) for n in re.findall(_SVG_NUMBER, text or "")]
+
+
+def _length(value, reference=None, default=0.0):
+    if value is None:
+        return default
+    match = re.fullmatch(r"\s*(" + _SVG_NUMBER + r")\s*([a-zA-Z%]*)\s*", str(value))
+    if not match:
+        raise _SvgRefused(f"a length it cannot read ({str(value)[:40]})")
+    number, unit = float(match.group(1)), match.group(2).lower()
+    if unit == "%":
+        if reference is None:
+            raise _SvgRefused("a size in percent")
+        return number * reference / 100
+    if unit not in SVG_UNITS:
+        raise _SvgRefused(f"a length unit it cannot read ({unit})")
+    return number * SVG_UNITS[unit]
+
+
+def _multiply(m1, m2):
+    """The affine matrix that applies m2 first, then m1. Each is (a, b, c, d, e, f)."""
+    a1, b1, c1, d1, e1, f1 = m1
+    a2, b2, c2, d2, e2, f2 = m2
+    return (a1 * a2 + c1 * b2, b1 * a2 + d1 * b2, a1 * c2 + c1 * d2, b1 * c2 + d1 * d2,
+            a1 * e2 + c1 * f2 + e1, b1 * e2 + d1 * f2 + f1)
+
+
+def _transform(text):
+    matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+    if not text or not text.strip():
+        return matrix
+    pos = 0
+    for match in re.finditer(r"\s*,?\s*(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)\s*,?", text):
+        if match.start() != pos:
+            raise _SvgRefused("a transform it cannot read")
+        pos = match.end()
+        name, args = match.group(1), _numbers(match.group(2))
+        if name == "matrix" and len(args) == 6:
+            step = tuple(args)
+        elif name == "translate" and len(args) in (1, 2):
+            step = (1, 0, 0, 1, args[0], args[1] if len(args) == 2 else 0)
+        elif name == "scale" and len(args) in (1, 2):
+            step = (args[0], 0, 0, args[-1], 0, 0)
+        elif name == "rotate" and len(args) in (1, 3):
+            angle = math.radians(args[0])
+            step = (math.cos(angle), math.sin(angle), -math.sin(angle), math.cos(angle), 0, 0)
+            if len(args) == 3:
+                step = _multiply(_multiply((1, 0, 0, 1, args[1], args[2]), step), (1, 0, 0, 1, -args[1], -args[2]))
+        elif name == "skewX" and len(args) == 1:
+            step = (1, 0, math.tan(math.radians(args[0])), 1, 0, 0)
+        elif name == "skewY" and len(args) == 1:
+            step = (1, math.tan(math.radians(args[0])), 0, 1, 0, 0)
+        else:
+            raise _SvgRefused("a transform it cannot read")
+        matrix = _multiply(matrix, step)
+    if pos != len(text) and text[pos:].strip():
+        raise _SvgRefused("a transform it cannot read")
+    return matrix
+
+
+def _parse_path(d):
+    """Parse path data into segments: ("M", p), ("L", p), ("C", c1, c2, p), ("Q", c, p), ("A", ...), ("Z",)."""
+    # Arc flags may be squeezed against the next number, so tokenize arcs by hand.
+    text = d or ""
+    tokens = []
+    i, n = 0, len(text)
+    command = None
+    arg_index = 0
+    number_re = re.compile(_SVG_NUMBER)
+    while i < n:
+        ch = text[i]
+        if ch in " \t\r\n,":
+            i += 1
+            continue
+        if ch.isalpha() and ch in "MmZzLlHhVvCcSsQqTtAa":
+            command = ch
+            arg_index = 0
+            tokens.append(ch)
+            i += 1
+            continue
+        if command in ("A", "a") and arg_index % 7 in (3, 4) and ch in "01":
+            tokens.append(float(ch))
+            arg_index += 1
+            i += 1
+            continue
+        match = number_re.match(text, i)
+        if not match:
+            raise _SvgRefused("a path it cannot read")
+        tokens.append(float(match.group(0)))
+        arg_index += 1
+        i = match.end()
+
+    counts = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, "A": 7, "Z": 0}
+    segments = []
+    x = y = 0.0
+    start = (0.0, 0.0)
+    last_cubic = last_quad = None
+    pos = 0
+    cmd = None
+    while pos < len(tokens):
+        token = tokens[pos]
+        if isinstance(token, str):
+            cmd = token
+            pos += 1
+        elif cmd is None:
+            raise _SvgRefused("a path it cannot read")
+        upper = cmd.upper()
+        relative = cmd != upper
+        need = counts[upper]
+        if upper == "Z":
+            segments.append(("Z",))
+            x, y = start
+            last_cubic = last_quad = None
+            continue
+        args = tokens[pos:pos + need]
+        if len(args) < need or any(isinstance(a, str) for a in args):
+            raise _SvgRefused("a path it cannot read")
+        pos += need
+        ox, oy = (x, y) if relative else (0.0, 0.0)
+        if upper == "M":
+            x, y = args[0] + ox, args[1] + oy
+            start = (x, y)
+            segments.append(("M", (x, y)))
+            cmd = "l" if relative else "L"  # extra pairs after a move are lines
+            last_cubic = last_quad = None
+        elif upper == "L":
+            x, y = args[0] + ox, args[1] + oy
+            segments.append(("L", (x, y)))
+            last_cubic = last_quad = None
+        elif upper == "H":
+            x = args[0] + (x if relative else 0.0)
+            segments.append(("L", (x, y)))
+            last_cubic = last_quad = None
+        elif upper == "V":
+            y = args[0] + (y if relative else 0.0)
+            segments.append(("L", (x, y)))
+            last_cubic = last_quad = None
+        elif upper in ("C", "S"):
+            if upper == "C":
+                c1 = (args[0] + ox, args[1] + oy)
+                rest = args[2:]
+            else:
+                c1 = (2 * x - last_cubic[0], 2 * y - last_cubic[1]) if last_cubic else (x, y)
+                rest = args
+            c2 = (rest[0] + ox, rest[1] + oy)
+            x, y = rest[2] + ox, rest[3] + oy
+            segments.append(("C", c1, c2, (x, y)))
+            last_cubic, last_quad = c2, None
+        elif upper in ("Q", "T"):
+            if upper == "Q":
+                c = (args[0] + ox, args[1] + oy)
+                end = (args[2] + ox, args[3] + oy)
+            else:
+                c = (2 * x - last_quad[0], 2 * y - last_quad[1]) if last_quad else (x, y)
+                end = (args[0] + ox, args[1] + oy)
+            x, y = end
+            segments.append(("Q", c, (x, y)))
+            last_quad, last_cubic = c, None
+        elif upper == "A":
+            rx, ry, rotation, large, sweep = abs(args[0]), abs(args[1]), args[2], args[3], args[4]
+            if large not in (0.0, 1.0) or sweep not in (0.0, 1.0):
+                raise _SvgRefused("a path it cannot read")
+            end = (args[5] + ox, args[6] + oy)
+            segments.append(("A", (x, y), rx, ry, math.radians(rotation), bool(large), bool(sweep), end))
+            x, y = end
+            last_cubic = last_quad = None
+    return segments
+
+
+def _arc_points(p0, rx, ry, phi, large, sweep, p1, steps_for):
+    """Points on an SVG arc (endpoint form), not including p0. SVG spec, appendix F.6."""
+    if rx == 0 or ry == 0 or p0 == p1:
+        return [p1]
+    cos_p, sin_p = math.cos(phi), math.sin(phi)
+    dx, dy = (p0[0] - p1[0]) / 2, (p0[1] - p1[1]) / 2
+    x1 = cos_p * dx + sin_p * dy
+    y1 = -sin_p * dx + cos_p * dy
+    scale = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
+    if scale > 1:
+        rx, ry = rx * math.sqrt(scale), ry * math.sqrt(scale)
+    num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    den = rx * rx * y1 * y1 + ry * ry * x1 * x1
+    factor = math.sqrt(max(0.0, num / den)) if den else 0.0
+    if large == sweep:
+        factor = -factor
+    cx1, cy1 = factor * rx * y1 / ry, -factor * ry * x1 / rx
+    cx = cos_p * cx1 - sin_p * cy1 + (p0[0] + p1[0]) / 2
+    cy = sin_p * cx1 + cos_p * cy1 + (p0[1] + p1[1]) / 2
+
+    def angle(ux, uy, vx, vy):
+        a = math.atan2(ux * vy - uy * vx, ux * vx + uy * vy)
+        return a
+
+    theta1 = angle(1, 0, (x1 - cx1) / rx, (y1 - cy1) / ry)
+    delta = angle((x1 - cx1) / rx, (y1 - cy1) / ry, (-x1 - cx1) / rx, (-y1 - cy1) / ry)
+    if not sweep and delta > 0:
+        delta -= 2 * math.pi
+    elif sweep and delta < 0:
+        delta += 2 * math.pi
+    steps = steps_for(abs(delta) * max(rx, ry))
+    points = []
+    for k in range(1, steps + 1):
+        t = theta1 + delta * k / steps
+        ex, ey = rx * math.cos(t), ry * math.sin(t)
+        points.append((cos_p * ex - sin_p * ey + cx, sin_p * ex + cos_p * ey + cy))
+    points[-1] = p1
+    return points
+
+
+class _SvgRenderer:
+    def __init__(self, root, where, fix):
+        self.root = root
+        self.where = where
+        self.fix = fix
+        self.points = 0
+        self.work = 0
+        self.drew = False
+        self.ids = {}
+        self.rules = []
+        count = 0
+        for element in root.iter():
+            count += 1
+            if count > MAX_SVG_ELEMENTS:
+                raise _SvgRefused("with too many parts for the ad builder to draw safely")
+            name, is_svg = _local(element.tag)
+            if element.get("id"):
+                self.ids.setdefault(element.get("id"), element)
+            if is_svg and name == "style":
+                self._read_style(element.text or "")
+
+    # ---- styles
+
+    def _read_style(self, text):
+        text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+        text = text.replace("<![CDATA[", "").replace("]]>", "")
+        if "@" in text:
+            raise _SvgRefused("a style sheet rule it cannot read")
+        pos = 0
+        for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", text):
+            if text[pos:match.start()].strip():
+                raise _SvgRefused("a style sheet it cannot read")
+            pos = match.end()
+            declarations = self._declarations(match.group(2))
+            for selector in match.group(1).split(","):
+                selector = selector.strip()
+                if not re.fullmatch(r"[.#]?[A-Za-z_][\w-]*", selector):
+                    raise _SvgRefused(f"a style sheet selector it cannot read ({selector[:40]})")
+                rank = 100 if selector[0] == "#" else 10 if selector[0] == "." else 1
+                self.rules.append((rank, len(self.rules), selector, declarations))
+        if text[pos:].strip():
+            raise _SvgRefused("a style sheet it cannot read")
+        self.rules.sort(key=lambda rule: (rule[0], rule[1]))
+
+    @staticmethod
+    def _declarations(text):
+        out = {}
+        for part in text.split(";"):
+            if not part.strip():
+                continue
+            name, sep, value = part.partition(":")
+            if not sep:
+                raise _SvgRefused("a style it cannot read")
+            value = value.replace("!important", "").strip()
+            out[name.strip().lower()] = value
+        return out
+
+    def properties(self, element, name, inherited):
+        props = {k: v for k, v in inherited.items() if k in SVG_INHERITED}
+        own = {}
+        for key, value in element.attrib.items():
+            local, is_svg = _local(key)
+            if is_svg and local in SVG_PROPERTIES:
+                own[local] = value.strip()
+        classes = set((element.get("class") or "").split())
+        for _, _, selector, declarations in self.rules:
+            if (selector[0] == "." and selector[1:] in classes) or (selector[0] == "#" and selector[1:] == element.get("id")) \
+                    or selector == name:
+                own.update(declarations)
+        own.update(self._declarations(element.get("style") or ""))
+        for key, value in own.items():
+            if value == "inherit":
+                continue
+            if key in SVG_REFUSED_PROPERTIES:
+                allowed, what = SVG_REFUSED_PROPERTIES[key]
+                if value.strip().lower() not in allowed:
+                    raise _SvgRefused(what)
+            if key == "transform" and key not in element.attrib:
+                raise _SvgRefused("a transform in a style")
+            props[key] = value
+        return props
+
+    # ---- paint
+
+    def paint(self, value, props):
+        """(r, g, b, alpha 0-1) or None for no paint."""
+        if value is None:
+            return None
+        value = value.strip()
+        if value.lower() in ("none", "transparent"):
+            return None
+        if value.lower().startswith("url("):
+            raise _SvgRefused("a color gradient or a pattern")
+        if value.lower() == "currentcolor":
+            value = props.get("color", "black")
+            if value.lower() in ("currentcolor", "inherit"):
+                value = "black"
+        try:
+            rgb = ImageColor.getrgb(value)
+        except Exception:
+            raise _SvgRefused(f"a color it cannot read ({value[:30]})")
+        alpha = rgb[3] / 255 if len(rgb) == 4 else 1.0
+        return rgb[:3], alpha
+
+    @staticmethod
+    def opacity(value):
+        if value is None:
+            return 1.0
+        value = value.strip()
+        try:
+            number = float(value[:-1]) / 100 if value.endswith("%") else float(value)
+        except ValueError:
+            raise _SvgRefused(f"an opacity it cannot read ({value[:20]})")
+        return min(1.0, max(0.0, number))
+
+    # ---- geometry
+
+    def shape_path(self, element, name):
+        """The shape as path data, in its own user space."""
+        vw, vh = self.view_size
+
+        def length(attr, ref):
+            return _length(element.get(attr), ref)
+
+        if name == "path":
+            return _parse_path(element.get("d"))
+        if name == "rect":
+            x, y = length("x", vw), length("y", vh)
+            w, h = length("width", vw), length("height", vh)
+            if w <= 0 or h <= 0:
+                return []
+            rx_raw, ry_raw = element.get("rx"), element.get("ry")
+            rx = _length(rx_raw, vw) if rx_raw not in (None, "auto") else None
+            ry = _length(ry_raw, vh) if ry_raw not in (None, "auto") else None
+            rx = ry if rx is None else rx
+            ry = rx if ry is None else ry
+            rx, ry = min(max(rx or 0, 0), w / 2), min(max(ry or 0, 0), h / 2)
+            if rx == 0 or ry == 0:
+                return [("M", (x, y)), ("L", (x + w, y)), ("L", (x + w, y + h)), ("L", (x, y + h)), ("Z",)]
+            return [
+                ("M", (x + rx, y)), ("L", (x + w - rx, y)),
+                ("A", (x + w - rx, y), rx, ry, 0.0, False, True, (x + w, y + ry)), ("L", (x + w, y + h - ry)),
+                ("A", (x + w, y + h - ry), rx, ry, 0.0, False, True, (x + w - rx, y + h)), ("L", (x + rx, y + h)),
+                ("A", (x + rx, y + h), rx, ry, 0.0, False, True, (x, y + h - ry)), ("L", (x, y + ry)),
+                ("A", (x, y + ry), rx, ry, 0.0, False, True, (x + rx, y)), ("Z",),
+            ]
+        if name in ("circle", "ellipse"):
+            cx, cy = length("cx", vw), length("cy", vh)
+            if name == "circle":
+                rx = ry = length("r", (vw * vw + vh * vh) ** 0.5 / 2 ** 0.5)
+            else:
+                rx, ry = length("rx", vw), length("ry", vh)
+            if rx <= 0 or ry <= 0:
+                return []
+            return [("M", (cx - rx, cy)), ("A", (cx - rx, cy), rx, ry, 0.0, True, False, (cx + rx, cy)),
+                    ("A", (cx + rx, cy), rx, ry, 0.0, True, False, (cx - rx, cy)), ("Z",)]
+        if name == "line":
+            return [("M", (length("x1", vw), length("y1", vh))), ("L", (length("x2", vw), length("y2", vh)))]
+        numbers = _numbers(element.get("points"))
+        pairs = [(numbers[i], numbers[i + 1]) for i in range(0, len(numbers) - 1, 2)]
+        if not pairs:
+            return []
+        segments = [("M", pairs[0])] + [("L", p) for p in pairs[1:]]
+        if name == "polygon":
+            segments.append(("Z",))
+        return segments
+
+    def flatten(self, segments, matrix):
+        """Subpaths in output pixels: a list of (points, closed)."""
+        a, b, c, d, e, f = matrix
+        scale = math.sqrt(abs(a * d - b * c)) or 1e-9
+
+        def to_px(p):
+            return (a * p[0] + c * p[1] + e, b * p[0] + d * p[1] + f)
+
+        def steps_for(user_length):
+            return max(2, min(256, int(math.ceil(user_length * scale / 1.5))))
+
+        subpaths = []
+        current = None
+        closed = False
+        pen = (0.0, 0.0)
+        for segment in segments:
+            kind = segment[0]
+            if kind == "M":
+                if current and len(current) > 0:
+                    subpaths.append((current, closed))
+                current, closed = [segment[1]], False
+                pen = segment[1]
+                continue
+            if current is None:
+                current, closed = [pen], False
+            if kind == "Z":
+                if current:
+                    subpaths.append((current, True))
+                    pen = current[0]
+                current = None
+                continue
+            if kind == "L":
+                current.append(segment[1])
+            elif kind == "C":
+                p0, c1, c2, p3 = pen, segment[1], segment[2], segment[3]
+                n = steps_for(math.dist(p0, c1) + math.dist(c1, c2) + math.dist(c2, p3))
+                for k in range(1, n + 1):
+                    t = k / n
+                    u = 1 - t
+                    current.append((u ** 3 * p0[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t ** 3 * p3[0],
+                                    u ** 3 * p0[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t ** 3 * p3[1]))
+            elif kind == "Q":
+                p0, c1, p2 = pen, segment[1], segment[2]
+                n = steps_for(math.dist(p0, c1) + math.dist(c1, p2))
+                for k in range(1, n + 1):
+                    t = k / n
+                    u = 1 - t
+                    current.append((u * u * p0[0] + 2 * u * t * c1[0] + t * t * p2[0],
+                                    u * u * p0[1] + 2 * u * t * c1[1] + t * t * p2[1]))
+            elif kind == "A":
+                current.extend(_arc_points(pen, segment[2], segment[3], segment[4], segment[5], segment[6], segment[7], steps_for))
+            pen = current[-1]
+            self.points += len(current)
+            if self.points > MAX_SVG_POINTS:
+                raise _SvgRefused("with too much detail for the ad builder to draw safely")
+        if current and len(current) > 0:
+            subpaths.append((current, closed))
+        return [([to_px(p) for p in points], closed) for points, closed in subpaths]
+
+    # ---- masks
+
+    def _spend(self, size):
+        self.work += size[0] * size[1]
+        if self.work > MAX_SVG_WORK:
+            raise _SvgRefused("with too many large shapes for the ad builder to draw in a reasonable time")
+
+    def _box(self, subpaths, pad=0.0):
+        xs = [p[0] for points, _ in subpaths for p in points]
+        ys = [p[1] for points, _ in subpaths for p in points]
+        if not xs:
+            return None
+        x0 = max(0, int(math.floor(min(xs) - pad)) - 1)
+        y0 = max(0, int(math.floor(min(ys) - pad)) - 1)
+        x1 = min(self.size[0], int(math.ceil(max(xs) + pad)) + 1)
+        y1 = min(self.size[1], int(math.ceil(max(ys) + pad)) + 1)
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return (x0, y0, x1, y1)
+
+    def fill_mask(self, subpaths, rule):
+        """(box, L mask with 0-255 coverage) for the filled area, or None."""
+        subpaths = [(points, closed) for points, closed in subpaths if len(points) >= 3]
+        box = self._box(subpaths)
+        if box is None:
+            return None
+        ss = SVG_SUPERSAMPLE
+        size = ((box[2] - box[0]) * ss, (box[3] - box[1]) * ss)
+        self._spend(size)
+
+        def local(points):
+            return [((x - box[0]) * ss, (y - box[1]) * ss) for x, y in points]
+
+        if len(subpaths) == 1:
+            mask = Image.new("L", size, 0)
+            ImageDraw.Draw(mask).polygon(local(subpaths[0][0]), fill=255)
+        else:
+            nonzero = (rule or "nonzero").strip().lower() != "evenodd"
+            # Nonzero: add the winding direction of each outline, so inside is not 128.
+            # Even-odd: flip the coverage for each outline. Each outline is drawn
+            # only inside its own box.
+            acc = Image.new("L", size, 128 if nonzero else 0)
+            for points, _ in subpaths:
+                own = self._box([(points, True)])
+                if own is None:
+                    continue
+                sub = ((own[0] - box[0]) * ss, (own[1] - box[1]) * ss, (own[2] - box[0]) * ss, (own[3] - box[1]) * ss)
+                shape = Image.new("L", (sub[2] - sub[0], sub[3] - sub[1]), 0)
+                self._spend(shape.size)
+                ImageDraw.Draw(shape).polygon([((x - own[0]) * ss, (y - own[1]) * ss) for x, y in points], fill=1)
+                region = acc.crop(sub)
+                if nonzero:
+                    area = sum(x0 * y1 - x1 * y0 for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1]))
+                    region = ImageChops.add(region, shape) if area >= 0 else ImageChops.subtract(region, shape)
+                else:
+                    region = ImageChops.difference(region, shape)
+                acc.paste(region, sub[:2])
+            mask = acc.point([0 if v == 128 else 255 for v in range(256)] if nonzero else [255 if v else 0 for v in range(256)])
+        return box, mask.reduce(ss)
+
+    def stroke_mask(self, subpaths, width, cap):
+        box = self._box(subpaths, pad=width)
+        if box is None:
+            return None
+        ss = SVG_SUPERSAMPLE
+        size = ((box[2] - box[0]) * ss, (box[3] - box[1]) * ss)
+        self._spend(size)
+        mask = Image.new("L", size, 0)
+        draw = ImageDraw.Draw(mask)
+        w = max(1, int(round(width * ss)))
+        half = width * ss / 2
+        for points, closed in subpaths:
+            pts = [((x - box[0]) * ss, (y - box[1]) * ss) for x, y in points]
+            if closed and len(pts) > 1:
+                pts = pts + [pts[0], pts[1]] if len(pts) > 2 else pts + [pts[0]]
+            elif cap == "square" and len(pts) > 1:
+                def extend(p, q):
+                    length = math.dist(p, q) or 1.0
+                    return (p[0] + (p[0] - q[0]) / length * half, p[1] + (p[1] - q[1]) / length * half)
+                pts = [extend(pts[0], pts[1])] + pts[1:-1] + [extend(pts[-1], pts[-2])]
+            if len(pts) > 1:
+                draw.line(pts, fill=255, width=w, joint="curve")
+            if not closed and cap == "round":
+                for x, y in (pts[0], pts[-1]):
+                    draw.ellipse([x - half, y - half, x + half, y + half], fill=255)
+        return box, mask.reduce(ss)
+
+    def composite(self, color, alpha, found, clip):
+        if found is None or alpha <= 0:
+            return
+        box, mask = found
+        if alpha < 1:
+            mask = mask.point([int(round(v * alpha)) for v in range(256)])
+        if clip is not None:
+            mask = ImageChops.multiply(mask, clip.crop(box))
+        if mask.getextrema()[1] == 0:
+            return
+        layer = Image.new("RGBA", mask.size, tuple(color) + (0,))
+        layer.putalpha(mask)
+        self.canvas.alpha_composite(layer, dest=(box[0], box[1]))
+        self.drew = True
+
+    def clip_mask(self, value, matrix):
+        """The coverage mask of clip-path="url(#id)", in output pixels, or None."""
+        if value is None or value.strip().lower() == "none":
+            return None
+        match = re.fullmatch(r"\s*url\(\s*['\"]?#([^'\")\s]+)['\"]?\s*\)\s*", value)
+        if not match:
+            raise _SvgRefused("a clip path it cannot read")
+        element = self.ids.get(match.group(1))
+        if element is None or _local(element.tag)[0] != "clipPath":
+            raise _SvgRefused("a clip path that is not in the file")
+        if (element.get("clipPathUnits") or "userSpaceOnUse") != "userSpaceOnUse":
+            raise _SvgRefused("a clip path in object units")
+        if element.get("clip-path"):
+            raise _SvgRefused("a clip path inside a clip path")
+        matrix = _multiply(matrix, _transform(element.get("transform")))
+        clip = Image.new("L", self.size, 0)
+        self._spend(self.size)
+        for child in element:
+            name, is_svg = _local(child.tag)
+            if not is_svg or name in ("title", "desc"):
+                continue
+            if name not in SVG_SHAPES:
+                raise _SvgRefused(SVG_REFUSED.get(name, f"a clip path made of {name}"))
+            props = self.properties(child, name, {})
+            if props.get("display", "").lower() == "none":
+                continue
+            if props.get("clip-path"):
+                raise _SvgRefused("a clip path inside a clip path")
+            found = self.fill_mask(self.flatten(self.shape_path(child, name), _multiply(matrix, _transform(child.get("transform")))),
+                                   props.get("clip-rule"))
+            if found is not None:
+                box, mask = found
+                region = clip.crop(box)
+                clip.paste(ImageChops.lighter(region, mask), box[:2])
+        return clip
+
+    # ---- the tree
+
+    def render(self):
+        root = self.root
+        width_raw, height_raw = root.get("width"), root.get("height")
+        view = _numbers(root.get("viewBox"))
+        if root.get("viewBox") is not None:
+            if len(view) != 4 or view[2] <= 0 or view[3] <= 0 or max(abs(v) for v in view) > 1e9:
+                raise _SvgRefused("a viewBox it cannot read")
+            vx, vy, vw, vh = view
+        else:
+            try:
+                vw, vh = _length(width_raw), _length(height_raw)
+            except _SvgRefused:
+                vw = vh = 0
+            vx = vy = 0.0
+            if vw <= 0 or vh <= 0 or max(vw, vh) > 1e9:
+                raise _SvgRefused("with no size (no viewBox, width, or height)")
+        self.view_size = (vw, vh)
+        aspect_w, aspect_h = vw, vh
+        if (root.get("preserveAspectRatio") or "").split()[:1] == ["none"]:
+            try:
+                aspect_w, aspect_h = _length(width_raw), _length(height_raw)
+            except _SvgRefused:
+                aspect_w, aspect_h = vw, vh
+            if aspect_w <= 0 or aspect_h <= 0:
+                aspect_w, aspect_h = vw, vh
+        longest = max(aspect_w, aspect_h)
+        out_w = max(1, int(round(SVG_LONG_SIDE * aspect_w / longest)))
+        out_h = max(1, int(round(SVG_LONG_SIDE * aspect_h / longest)))
+        if min(out_w, out_h) < 4:
+            raise _SvgRefused("with a shape too long and thin to draw")
+        self.size = (out_w, out_h)
+        self.canvas = Image.new("RGBA", self.size, (0, 0, 0, 0))
+        base = _multiply((out_w / vw, 0, 0, out_h / vh, 0, 0), (1, 0, 0, 1, -vx, -vy))
+        self.walk(root, "svg", {}, base, 1.0, None, 0)
+        return self.canvas
+
+    def walk(self, element, name, inherited, matrix, opacity, clip, depth):
+        if depth > MAX_SVG_DEPTH:
+            raise _SvgRefused("with shapes nested too deeply")
+        props = self.properties(element, name, inherited)
+        if props.get("display", "").strip().lower() == "none":
+            return
+        matrix = _multiply(matrix, _transform(element.get("transform")))
+        opacity *= self.opacity(props.get("opacity"))
+        if opacity <= 0:
+            return
+        own_clip = self.clip_mask(props.get("clip-path"), matrix)
+        if own_clip is not None:
+            clip = own_clip if clip is None else ImageChops.multiply(clip, own_clip)
+        if name in SVG_SHAPES:
+            self.draw_shape(element, name, props, matrix, opacity, clip)
+            return
+        for child in element:
+            child_name, is_svg = _local(child.tag)
+            if child_name is None or not is_svg or child_name in SVG_SKIP:
+                continue  # comments, editor data in other name spaces, and definitions
+            if child_name in SVG_REFUSED:
+                raise _SvgRefused(SVG_REFUSED[child_name])
+            if child_name not in SVG_SHAPES and child_name != "g":
+                raise _SvgRefused(f"a part it does not know ({child_name[:30]})")
+            self.walk(child, child_name, props, matrix, opacity, clip, depth + 1)
+
+    def draw_shape(self, element, name, props, matrix, opacity, clip):
+        if props.get("visibility", "visible").strip().lower() in ("hidden", "collapse"):
+            return
+        subpaths = self.flatten(self.shape_path(element, name), matrix)
+        if not subpaths:
+            return
+        # A line has no inside. Other shapes fill black unless the file says otherwise.
+        fill = None if name == "line" else self.paint(props.get("fill", "black"), props)
+        if fill is not None:
+            color, alpha = fill
+            self.composite(color, alpha * opacity * self.opacity(props.get("fill-opacity")),
+                           self.fill_mask(subpaths, props.get("fill-rule")), clip)
+        stroke = self.paint(props.get("stroke"), props)
+        if stroke is not None:
+            a, b, c, d = matrix[:4]
+            width = _length(props.get("stroke-width"), (self.view_size[0] ** 2 + self.view_size[1] ** 2) ** 0.5 / 2 ** 0.5, 1.0)
+            width *= math.sqrt(abs(a * d - b * c))
+            if width > 0:
+                color, alpha = stroke
+                cap = props.get("stroke-linecap", "butt").strip().lower()
+                self.composite(color, alpha * opacity * self.opacity(props.get("stroke-opacity")),
+                               self.stroke_mask(subpaths, width, cap), clip)
+
+
+def render_svg(data, where, fix):
+    """Draw SVG bytes as an RGBA image, SVG_LONG_SIDE pixels on its longer side.
+
+    Raises InputProblem in plain words for a file that it cannot draw correctly.
+    """
+    try:
+        text = _svg_text(data)
+    except (UnicodeDecodeError, LookupError):
+        raise InputProblem(f"{where} is an SVG file that I could not read. It may be damaged. {fix}")
+    try:
+        text = _resolve_doctype(text)
+        try:
+            root = _parse_svg(text)
+        except (ElementTree.ParseError, UnicodeError, ValueError):
+            raise InputProblem(f"{where} is an SVG file that I could not read. It may be damaged. {fix}")
+        name, is_svg = _local(root.tag)
+        if name != "svg" or not is_svg:
+            raise InputProblem(f"{where} is an XML file, but not an SVG image. {fix}")
+        renderer = _SvgRenderer(root, where, fix)
+        image = renderer.render()
+    except _SvgRefused as refused:
+        what = str(refused)
+        if what.startswith("text stored"):
+            raise InputProblem(
+                f"{where} is an SVG file with {what}. The ad builder does not draw that text, "
+                f"because the right font may be missing and the logo would look wrong. {fix}"
+            )
+        if what.startswith("with "):
+            raise InputProblem(f"{where} is an SVG file {what}. {fix}")
+        raise InputProblem(f"{where} is an SVG file that uses {what}, which the ad builder cannot draw. {fix}")
+    except RecursionError:
+        raise InputProblem(f"{where} is an SVG file with shapes nested too deeply. {fix}")
+    if not renderer.drew:
+        raise InputProblem(f"{where} is an SVG file with nothing to draw. {fix}")
+    return image
+
+
+def _gunzip_limited(data):
+    """The unzipped bytes of a .svgz file, or None when it is not gzip. ValueError when it is too large."""
+    try:
+        unzip = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        out = unzip.decompress(data, MAX_SVG_BYTES + 1)
+    except zlib.error:
+        return None
+    if len(out) > MAX_SVG_BYTES or unzip.unconsumed_tail:
+        raise ValueError("too large")
+    if not unzip.eof or unzip.unused_data:
+        return None  # a cut-off stream, or data after it: treat it as damaged
+    return out
+
+
 # ---------------------------------------------------------------- logo
 
 
-def open_image(path, label):
-    """Open and check an uploaded image (the logo or the photo).
+def isobmff_brands(head):
+    """The major and compatible brands of an ISO media file (AVIF, HEIC), or None."""
+    if len(head) < 16 or head[4:8] != b"ftyp":
+        return None
+    box_size = struct.unpack(">I", head[:4])[0]
+    end = min(max(box_size, 16), len(head))
+    brands = [head[8:12]] + [head[i:i + 4] for i in range(16, end - 3, 4)]
+    return [b.decode("latin-1") for b in brands]
 
+
+def is_avif(head):
+    """True for an AVIF file. HEIC shares the container, so check the brands, not the name."""
+    brands = isobmff_brands(head)
+    if not brands:
+        return False
+    if brands[0] in ("avif", "avis"):
+        return True
+    heic = {"heic", "heix", "heim", "heis", "hevc", "hevx"}
+    return brands[0] in ("mif1", "msf1") and any(b in ("avif", "avis") for b in brands[1:]) and not heic & set(brands)
+
+
+def open_image(path, label, found=False):
+    """Open and check an image (the logo or the photo).
+
+    found is True when the assistant got the file from the web, not from the
+    seller. The messages then tell the seller how to supply the file instead.
     Returns (RGBA image, facts about the file). Raises InputProblem in plain words.
     """
+    if found:
+        where = f"The {label} from the website"
+        fix = f"To use it, save the {label} as a PNG or JPG and upload it here."
+    else:
+        where = f"The {label}"
+        fix = "Send it as a PNG or JPG."
     if not os.path.isfile(path):
+        if found:
+            raise InputProblem(f"I could not find the {label} file that I got from the website. {fix}")
         raise InputProblem(f"I could not find the {label} file. Upload it again.")
     size = os.path.getsize(path)
     if size > MAX_LOGO_FILE_BYTES:
-        raise InputProblem(f"The {label} file is too large. Send a PNG or JPG under 25 MB.")
+        raise InputProblem(f"{where} is too large. Send a PNG or JPG under 25 MB.")
     with open(path, "rb") as handle:
-        head = handle.read(512)
-    sniff = head.lstrip().lower()
-    if path.lower().endswith((".svg", ".svgz")) or sniff.startswith((b"<svg", b"<?xml", b"<!doctype svg")):
-        raise InputProblem(f"The {label} is an SVG file, which the ad builder cannot read. Send it as a PNG or JPG.")
+        head = handle.read(4096)
+    svg = None
+    if head.startswith(b"\x1f\x8b"):  # gzip: a .svgz file, or a download that the server zipped
+        with open(path, "rb") as handle:
+            try:
+                unzipped = _gunzip_limited(handle.read())
+            except ValueError:
+                raise InputProblem(f"{where} is a compressed SVG file that is too large when unpacked. {fix}")
+        if unzipped is not None and looks_like_svg(unzipped[:4096]):
+            svg = unzipped
+        elif path.lower().endswith(".svgz"):
+            raise InputProblem(f"{where} is an SVG file that I could not read. It may be damaged. {fix}")
+    elif path.lower().endswith((".svg", ".svgz")) or looks_like_svg(head):
+        with open(path, "rb") as handle:
+            svg = handle.read()
+        if len(svg) > MAX_SVG_BYTES:
+            raise InputProblem(f"{where} is an SVG file that is too large to draw safely. {fix}")
+    if svg is not None:
+        if label != "logo":
+            raise InputProblem(f"{where} is an SVG file, which is a drawing, not a photo. "
+                               + ("To use a photo, save it as a PNG or JPG and upload it here." if found else "Send the photo as a PNG or JPG."))
+        image = render_svg(svg, where, fix)
+        with open(path, "rb") as handle:
+            digest = hashlib.sha256(handle.read()).hexdigest()
+        return image, {"format": "SVG", "pixels": list(image.size), "sha256": digest, "rasterized_pixels": list(image.size)}
     if head.startswith(b"%PDF"):
-        raise InputProblem(f"The {label} is a PDF. Send it as a PNG or JPG.")
+        raise InputProblem(f"{where} is a PDF. {fix}")
     if head.startswith(b"%!PS") or path.lower().endswith((".ai", ".eps")):
-        raise InputProblem(f"The {label} is an Illustrator or EPS file. Send it as a PNG or JPG.")
+        raise InputProblem(f"{where} is an Illustrator or EPS file. {fix}")
 
     Image.MAX_IMAGE_PIXELS = MAX_LOGO_PIXELS
     with open(path, "rb") as handle:
@@ -425,12 +1505,17 @@ def open_image(path, label):
             image = Image.open(path)
             image.load()
         except (Image.DecompressionBombError, Image.DecompressionBombWarning):
-            raise InputProblem(f"The {label} image is far too large in pixels. Send a smaller PNG or JPG.")
+            size_fix = f"Upload a smaller PNG or JPG of the {label}." if found else "Send a smaller PNG or JPG."
+            raise InputProblem(f"The {label} image{' from the website' if found else ''} is far too large in pixels. {size_fix}")
         except Exception:
+            if is_avif(head):
+                raise InputProblem(f"{where} is an AVIF image, and this workspace cannot read AVIF. {fix}")
+            if found:
+                raise InputProblem(f"I could not open the {label} file from the website. It may be damaged, or in a format I cannot read. {fix}")
             raise InputProblem(f"I could not open the {label} file. It may be damaged, or in a format I cannot read. Send it as a PNG or JPG.")
     fmt = image.format or "unknown"
     if getattr(image, "n_frames", 1) > 1:
-        raise InputProblem(f"The {label} is animated. Send a still PNG or JPG.")
+        raise InputProblem(f"{where} is animated. Send a still PNG or JPG.")
     original_size = image.size
     try:
         image = ImageOps.exif_transpose(image)
@@ -444,7 +1529,7 @@ def open_image(path, label):
     return image, {"format": fmt, "pixels": list(original_size), "sha256": digest}
 
 
-def load_logo(path):
+def load_logo(path, found=False):
     """Open, check, and trim the logo.
 
     Returns (RGBA image trimmed to the mark, facts about it, framed). An opaque logo
@@ -452,11 +1537,12 @@ def load_logo(path):
     mark with a margin of that backdrop, for an ad whose background is different.
     Otherwise framed is None.
     """
-    image, opened = open_image(path, "logo")
+    image, opened = open_image(path, "logo", found)
 
     alpha = image.getchannel("A")
     if alpha.getextrema()[1] < 16:
-        raise InputProblem("The logo file is empty (fully transparent). Send another file.")
+        raise InputProblem("The logo file is empty (fully transparent). Send another file." if not found
+                           else "The logo file from the website is empty (fully transparent). Upload the logo as a PNG or JPG.")
     backdrop = None
     if alpha.getextrema()[0] < 250:
         bbox = alpha.point(lambda a: 255 if a >= 16 else 0).getbbox()
@@ -466,7 +1552,8 @@ def load_logo(path):
         diff = ImageChops.difference(rgb, corner).convert("L")
         bbox = diff.point(lambda v: 255 if v > BACKDROP_TOLERANCE else 0).getbbox()
         if bbox is None:
-            raise InputProblem("The logo file is one solid color. Send the real logo.")
+            raise InputProblem("The logo file is one solid color. Send the real logo." if not found
+                               else "The logo file from the website is one solid color. Upload the logo as a PNG or JPG.")
         corners = [rgb.getpixel(xy) for xy in ((0, 0), (rgb.width - 1, 0), (0, rgb.height - 1), (rgb.width - 1, rgb.height - 1))]
         if all(same_color(c, corners[0]) for c in corners):
             backdrop = corners[0]
@@ -488,6 +1575,8 @@ def load_logo(path):
         "backdrop": to_hex(backdrop) if backdrop is not None else None,
         "framed": False,
     }
+    if "rasterized_pixels" in opened:
+        facts["rasterized_pixels"] = opened["rasterized_pixels"]
     return image, facts, framed
 
 
@@ -1194,7 +2283,7 @@ def build(request, out_dir, spec=None):
 
     logo, logo_facts, framed = (None, None, None)
     if request["logo"] is not None:
-        logo, logo_facts, framed = load_logo(request["logo"]["path"])
+        logo, logo_facts, framed = load_logo(request["logo"]["path"], request["logo"].get("source") == "found")
     photo, photo_facts = (None, None)
     if request.get("photo") is not None:
         photo, photo_facts = load_photo(request["photo"]["path"])
@@ -1264,13 +2353,23 @@ def build(request, out_dir, spec=None):
         provenance = {}
         for field, item in request["copy"].items():
             provenance[field] = {"source": item["source"], "detail": item["detail"]}
-        provenance["logo"] = (
-            {"source": request["logo"]["source"], "detail": request["logo"]["detail"]}
-            if request["logo"] else {"source": "none", "detail": "advertiser name shown in place of a logo"}
-        )
+        if request["logo"]:
+            logo_detail = request["logo"]["detail"]
+            if not logo_detail and request["logo"]["source"] == "found":
+                logo_detail = "from the web"
+            provenance["logo"] = {"source": request["logo"]["source"], "detail": logo_detail}
+            if request["logo"].get("url"):
+                provenance["logo"]["url"] = request["logo"]["url"]
+            if logo_facts and logo_facts["format"] == "SVG":
+                provenance["logo"]["format"] = "SVG"
+                provenance["logo"]["rasterized_pixels"] = logo_facts["rasterized_pixels"]
+        else:
+            provenance["logo"] = {"source": "none", "detail": "advertiser name shown in place of a logo"}
         provenance["colors"] = {"source": style["source"], "detail": style["detail"]}
         if request.get("photo") is not None:
             provenance["photo"] = {"source": "supplied", "detail": request["photo"]["detail"] or "uploaded by the seller"}
+            if request["photo"].get("url"):
+                provenance["photo"]["url"] = request["photo"]["url"]
         if request.get("font") is not None:
             facts = fonts["facts"]
             if facts["source"] == "built-in":
