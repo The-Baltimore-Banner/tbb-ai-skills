@@ -13,9 +13,12 @@ ChatGPT takes the skill as a plugin. The plugin root is the root of the zip:
 
 Both manifests come from one set of fields, and the version comes from
 RENDERER_VERSION in scripts/build_ads.py, so they cannot drift. The plugin
-name must stay "banner-ad-builder": ChatGPT installs a plugin with a new name
-as a second plugin instead of updating the first. The zip is reproducible:
-the same files give the same bytes.
+name in the manifests must be the stored name of the plugin that sellers use,
+"ad-builder-chatgpt-test". ChatGPT keeps the name from a plugin's first upload,
+and "Upload new version" refuses any other name. Sellers see only the display
+name, "Ad Builder". The zip file name does not matter to ChatGPT, so it stays
+"banner-ad-builder-<version>.zip". The zip is reproducible: the same files give
+the same bytes.
 """
 
 import argparse
@@ -31,7 +34,11 @@ SKILL_DIR = os.path.dirname(CHATGPT_DIR)
 REPO_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 ICONS = ("icon.png", "logo.png")
 
-PLUGIN_NAME = "banner-ad-builder"
+# The stored name of the ChatGPT plugin that sellers use. It cannot change
+# (see chatgpt/PUBLISH.md, step 2). The operator decided on 2026-11-18 to keep
+# this plugin, because people already use it.
+PLUGIN_NAME = "ad-builder-chatgpt-test"
+ZIP_STEM = "banner-ad-builder"
 DESCRIPTION = (
     "Makes a set of display ads in The Baltimore Banner's five standard sizes "
     "from an advertiser's logo, copy, and photo."
@@ -106,7 +113,7 @@ def build(out_dir):
         raise SystemExit("SKILL.md frontmatter problems:\n- " + "\n- ".join(problems))
     version = renderer_version()
     os.makedirs(out_dir, exist_ok=True)
-    zip_path = os.path.join(out_dir, f"{PLUGIN_NAME}-{version}.zip")
+    zip_path = os.path.join(out_dir, f"{ZIP_STEM}-{version}.zip")
     entries = {name: text.encode("utf-8") for name, text in manifests(version).items()}
     for icon in ICONS:
         with open(os.path.join(CHATGPT_DIR, "assets", icon), "rb") as handle:
