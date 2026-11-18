@@ -1703,3 +1703,83 @@ def test_svg_photo_is_still_refused(tmp_path):
     with pytest.raises(build_ads.InputProblem) as problem:
         build_ads.build(request(logo, photo), str(tmp_path / "out"))
     assert "drawing, not a photo" in str(problem.value)
+
+
+# ---------------------------------------------------------------- SVG input limits (security review, 2026-11-18)
+
+
+def _entity_bomb(external_id, value_len, refs):
+    return (
+        f'<!DOCTYPE svg{external_id} [\n<!ENTITY a "{"A" * value_len}">\n]>\n'
+        + SVG_HEAD + 'viewBox="0 0 10 10"><desc>' + "&a;" * refs + '</desc><rect width="9" height="9"/></svg>'
+    ).encode()
+
+
+@pytest.mark.parametrize("external_id", ["", ' SYSTEM ">"', " PUBLIC \"-//x>y//EN\" 'z>w'"])
+def test_svg_entity_expansion_is_limited(tmp_path, monkeypatch, external_id):
+    """Plain-text entities used many times: the filled-in text is capped. A '>' in the
+    external id must not hide the entity declarations from the check."""
+    monkeypatch.setattr(build_ads, "MAX_SVG_BYTES", 200_000)
+    message = svg_problem(tmp_path, _entity_bomb(external_id, 1000, 300))
+    assert "too large to draw safely" in message
+
+
+def test_svg_entities_are_filled_in_by_the_script(tmp_path):
+    """The parser never sees the document type: a used entity still works."""
+    markup = (
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd" [\n'
+        '<!ENTITY ns_svg "http://www.w3.org/2000/svg">\n<!ENTITY red "#C8102E">\n]>\n'
+        '<svg xmlns="&ns_svg;" viewBox="0 0 10 10"><rect width="10" height="10" fill="&red;"/></svg>'
+    )
+    image, facts = build_ads.open_image(svg_file(tmp_path, markup), "logo")
+    assert facts["format"] == "SVG"
+    assert image.getpixel((image.width // 2, image.height // 2))[:3] == (0xC8, 0x10, 0x2E)
+
+
+@pytest.mark.parametrize(
+    "decl",
+    [
+        "<!ENTITY q 'say \"hi\"'>",  # a quote could close an attribute when filled in
+        '<!ENTITY a "x"><!ELEMENT svg ANY>',  # another kind of declaration
+        '<!ENTITY a "x"> <!-- unclosed',
+    ],
+)
+def test_svg_document_type_other_than_plain_entities_is_refused(tmp_path, decl):
+    markup = f"<!DOCTYPE svg [{decl}]>" + SVG_HEAD + 'viewBox="0 0 10 10"><rect width="9" height="9"/></svg>'
+    message = svg_problem(tmp_path, markup.encode())
+    assert "document type" in message or "entity declarations" in message
+
+
+def test_svg_element_limit_stops_the_parser_early(tmp_path):
+    """Too many elements is found while parsing: the malformed end of the file is never reached."""
+    markup = SVG_HEAD + 'viewBox="0 0 10 10">' + "<g/>" * (build_ads.MAX_SVG_ELEMENTS + 5) + "<broken"
+    assert "too many parts" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svg_depth_limit_stops_the_parser_early(tmp_path):
+    markup = SVG_HEAD + 'viewBox="0 0 10 10">' + "<g>" * (build_ads.MAX_SVG_DEPTH + 5) + "<broken"
+    assert "nested too deeply" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svgz_with_trailing_data_is_refused(tmp_path):
+    import gzip
+    data = gzip.compress(SVG_SCENE.encode()) + b"trailing bytes"
+    assert "could not read" in svg_problem(tmp_path, data, "logo.svgz")
+
+
+def test_svgz_cut_off_is_refused(tmp_path):
+    import gzip
+    data = gzip.compress(SVG_SCENE.encode())[:-8]  # no gzip trailer
+    assert "could not read" in svg_problem(tmp_path, data, "logo.svgz")
+
+
+@pytest.mark.parametrize("encoding", ["rot13", "utf-7", "utf-16"])
+def test_svg_with_an_unusual_declared_encoding_is_refused(tmp_path, encoding):
+    markup = f'<?xml version="1.0" encoding="{encoding}"?>' + SVG_SCENE
+    assert "could not read" in svg_problem(tmp_path, markup.encode())
+
+
+def test_svg_utf16_lone_surrogate_is_refused_cleanly(tmp_path):
+    data = (b"\xff\xfe" + (SVG_HEAD + 'viewBox="0 0 10 10"><desc>').encode("utf-16-le") + b"\x00\xd8"
+            + '</desc><rect width="9" height="9"/></svg>'.encode("utf-16-le"))
+    assert "could not read" in svg_problem(tmp_path, data)
