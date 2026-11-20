@@ -41,7 +41,7 @@ PLUGIN_NAME = "ad-builder-chatgpt-test"
 ZIP_STEM = "banner-ad-builder"
 DESCRIPTION = (
     "Makes a set of display ads in The Baltimore Banner's five standard sizes "
-    "from an advertiser's logo, copy, and photo."
+    "from an advertiser's logo, copy, and photo, and changes dates or times in a finished ad."
 )
 AUTHOR = {"name": "The Baltimore Banner"}
 INTERFACE = {

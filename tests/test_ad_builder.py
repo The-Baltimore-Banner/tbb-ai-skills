@@ -914,6 +914,10 @@ def test_every_built_in_style_has_its_fonts_and_an_open_license():
             assert os.path.isfile(os.path.join(FONTS, entry[weight])), (style, weight)
         with open(os.path.join(FONTS, entry["license_file"]), encoding="utf-8") as handle:
             assert "SIL Open Font License" in handle.read()
+    for name, license_file in build_ads.SUBSTITUTE_FONTS.items():
+        assert os.path.isfile(os.path.join(FONTS, name)), name
+        with open(os.path.join(FONTS, license_file), encoding="utf-8") as handle:
+            assert "SIL Open Font License" in handle.read()
     assert build_ads.FONT_STYLES["sans"]["regular"] == os.path.basename(build_ads.FONT_FILES["regular"])
     assert build_ads.FONT_STYLES["sans"]["bold"] == os.path.basename(build_ads.FONT_FILES["bold"])
 
@@ -921,6 +925,7 @@ def test_every_built_in_style_has_its_fonts_and_an_open_license():
 def test_no_font_files_except_the_bundled_ones():
     """No client font is in the repo: every font file in the skill is a built-in style."""
     bundled = {entry[w] for entry in build_ads.FONT_STYLES.values() for w in ("regular", "bold")}
+    bundled |= set(build_ads.SUBSTITUTE_FONTS)
     found = set()
     for root, _, names in os.walk(ROOT):
         if ".git" in root.split(os.sep):

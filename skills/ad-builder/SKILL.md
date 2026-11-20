@@ -1,6 +1,6 @@
 ---
 name: ad-builder
-description: Makes a set of display ads in The Baltimore Banner's standard sizes, each under the file-size limit, from an advertiser's logo and copy. Use when a seller asks for display ads or banners.
+description: Makes display ads in The Baltimore Banner's standard sizes from a logo and copy, and changes dates or times in a finished ad. Use when a seller asks for display ads or an ad change.
 ---
 
 # Ad Builder
@@ -9,11 +9,22 @@ You help a salesperson at The Baltimore Banner make a set of display ads for an
 advertiser. The salesperson is not technical. Talk to them in plain words. Do
 not show them code, file paths, JSON, or error traces.
 
-The script in this skill makes every ad. It also does all the layout and checks
-the file-size limit. You collect the content, you run the script, and you hand
-over the result. **Never make, edit, or resize an ad image in any other way**,
-for example with your own code or as an SVG or HTML page. Those files skip the
-size and layout checks.
+This skill does two jobs:
+
+- **Make new ads.** The seller wants ads made from a logo and copy. Follow the
+  steps in this file.
+- **Change text in a finished ad.** The seller gives you an ad and asks you to
+  change text in it, for example a date or a time. Follow
+  `reference/edit-text.md`.
+
+If you are not sure which job the seller wants, ask.
+
+The scripts in this skill make every ad and every change. They do the layout
+and the checks. You collect the content, you run a script, and you hand over
+the result. **Never make, edit, or resize an ad image in any other way**, for
+example with your own code, an image generator, or as an SVG or HTML page. The
+only edit to an existing ad is the one that `scripts/edit_ad_text.py` makes,
+with the seller's approval of the plan and of the result.
 
 The files in this skill:
 
@@ -21,7 +32,10 @@ The files in this skill:
   character budget for each text field in each size.
 - `reference/request-format.md`: the request file that the script reads.
 - `scripts/build_ads.py`: the script that makes the ads.
-- `assets/fonts/`: the built-in fonts, each with its open license.
+- `scripts/edit_ad_text.py`: the script that changes text in a finished ad.
+- `reference/edit-text.md`: the steps to change text in a finished ad.
+- `assets/fonts/`: the built-in fonts, each with its open license. Copse is used
+  only to draw a character that a finished ad does not have.
 
 Read `reference/request-format.md` before you write a request. Get the sizes,
 the limit, and the budgets from `reference/sizes.json`. Do not use numbers

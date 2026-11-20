@@ -46,7 +46,7 @@ try:
 except ImportError:  # reported in plain words by check_environment()
     PIL = None
 
-RENDERER_VERSION = "1.4.0"
+RENDERER_VERSION = "1.5.0"
 MIN_PILLOW = (8, 2)
 
 SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,6 +64,9 @@ FONT_STYLES = {
     "condensed": {"family": "Oswald", "regular": "Oswald-Regular.ttf", "bold": "Oswald-Bold.ttf", "license_file": "OFL-Oswald.txt"},
 }
 DEFAULT_STYLE = "sans"
+# Fonts that only edit_ad_text.py uses, to draw a character that an ad lacks (BBA1-5055).
+# They are not ad styles. Each maps to its license file.
+SUBSTITUTE_FONTS = {"Copse-Regular.ttf": "OFL-Copse.txt"}
 # The seller's answer when asked about the right to use an image that the assistant
 # got from the web (BBA1-4923). The operator decided on 2026-11-12 that the assistant
 # may use a logo or a photo from the advertiser's own website when the seller confirms.

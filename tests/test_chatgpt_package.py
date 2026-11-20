@@ -37,6 +37,9 @@ def test_zip_layout(tmp_path):
         "skills/ad-builder/reference/sizes.json",
         "skills/ad-builder/scripts/build_ads.py",
         "skills/ad-builder/assets/fonts/SourceSerif4-Regular.ttf",
+        "skills/ad-builder/scripts/edit_ad_text.py",
+        "skills/ad-builder/reference/edit-text.md",
+        "skills/ad-builder/assets/fonts/Copse-Regular.ttf",
     ):
         assert required in names
     assert all(n in ("plugin.json", ".codex-plugin/plugin.json") or n.startswith(("assets/", "skills/ad-builder/")) for n in names)

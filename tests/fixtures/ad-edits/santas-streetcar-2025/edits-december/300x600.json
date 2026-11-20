@@ -56,5 +56,5 @@
    "style": "A"
   }
  ],
- "note": "style A: all five lines look like the same font (the time line is drawn smaller). Agent's reading on 2026-11-19, for the operator to confirm. Line 1 letter_spacing +1: the read-back found the 1 and 0 of 10 AM touching."
+ "note": "style A: the script asked whether the smaller time line uses the same font as the date lines. The operator's answer (2026-11-19): probably the same, but hard to tell. Line 1 letter_spacing +1: the read-back found the 1 and 0 of 10 AM touching."
 }

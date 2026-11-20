@@ -46,6 +46,10 @@ def test_zip_layout(tmp_path):
         "ad-builder/assets/fonts/Oswald-Regular.ttf",
         "ad-builder/assets/fonts/Oswald-Bold.ttf",
         "ad-builder/assets/fonts/OFL-Oswald.txt",
+        "ad-builder/assets/fonts/Copse-Regular.ttf",
+        "ad-builder/assets/fonts/OFL-Copse.txt",
+        "ad-builder/scripts/edit_ad_text.py",
+        "ad-builder/reference/edit-text.md",
     ):
         assert required in names
     assert not any("__pycache__" in n or n.endswith(".pyc") for n in names)

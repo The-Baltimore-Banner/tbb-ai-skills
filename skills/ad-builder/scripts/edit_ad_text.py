@@ -5,7 +5,6 @@ Usage:
     python edit_ad_text.py lines AD.png --region X0,Y0,X1,Y1 --out DIR
     python edit_ad_text.py apply AD.png EDITS.json --out DIR [--limit BYTES]
                            [--font FONT.ttf --font-license client|banner]
-                           [--shapes-from EDITED.png]
 
 "lines" finds the lines of text inside a region and writes lines-preview.png with
 a number on each line. The assistant reads the text of each numbered line and
@@ -16,10 +15,6 @@ How "apply" draws new text, in this order of preference:
 2. a glyph of the ad turned by 180 degrees (a 6 for a 9, a 9 for a 6);
 3. a font: the bundled font, or a font file that the seller uploads, that best
    re-draws the ad's own glyphs (scored per ad).
-With --shapes-from, the shapes of the new lines come from an image that was
-edited elsewhere (for example by an image generator). Only the shapes are used:
-the script draws them in the ad's own colors, and every check still applies.
-
 The script refuses a line whose background is not plain, and new text that would
 cover something else. It saves a lossless PNG, reads it back from disk, and
 proves that no pixel outside the edited boxes changed. It writes before-after.png
@@ -63,6 +58,10 @@ MAX_AD_FILE_BYTES = 25_000_000
 MAX_AD_PIXELS = 4_000_000
 MAX_TEXT_CHARS = 80
 MAX_LINES = 40
+# A line of text is at most this big. The cut search grows with the square of a
+# word's width, so these limits also bound its time.
+MAX_LINE_WIDTH = 1200
+MAX_LINE_HEIGHT = 200
 
 # A pixel this far (largest channel difference, 0-255) from the background is ink.
 INK_THRESHOLD = 40
@@ -78,8 +77,6 @@ MIX_OUTLIER_SHARE = 0.03
 PAD = 2
 # A column whose strongest coverage is below this is empty (between glyphs).
 EMPTY_COLUMN = 0.06
-# Coverage below this, in an image edited elsewhere, is texture, not text.
-SHAPE_FLOOR = 0.15
 # Settings that the seller can change through the assistant (step 6), and their ranges.
 SETTINGS = {
     "letter_spacing": (-3, 6),   # pixels added to the line's own gap between letters
@@ -165,6 +162,13 @@ def load_ad(path):
             raise InputProblem("I could not open the ad file. It may be damaged, or in a format I cannot read. Send it as a PNG.")
     if getattr(image, "n_frames", 1) > 1:
         raise InputProblem("The ad is animated. I can edit only a still image.")
+    if image.format not in ("PNG", "GIF", "BMP", "WEBP") or (image.format == "WEBP" and not image.info.get("lossless")):
+        # Decided by the operator on 2026-11-19: a JPEG (or other lossy) file, such as a photo of
+        # a printed poster, is out of scope. Its text is not plain text on a plain background.
+        raise EditRefused(
+            "The ad is a JPEG (or another lossy format), for example a photo or a scan. I can change "
+            "text only in a PNG of a digital ad, where the text is plain. Ask the advertiser for a "
+            "PNG, or for the ad's source file.")
     facts = {
         "file": os.path.basename(path),
         "format": image.format or "unknown",
@@ -378,6 +382,9 @@ class Line:
         self.new = spec.get("new")
         self.align = spec.get("align", "center")
         self.given_box = check_box(spec["box"], (ad.width, ad.height), f"Line {self.number}: the box")
+        x0, y0, x1, y1 = self.given_box
+        if x1 - x0 + 1 > MAX_LINE_WIDTH or y1 - y0 + 1 > MAX_LINE_HEIGHT:
+            raise InputProblem(f"Line {self.number}: the box is larger than one line of text. Use a box from the lines command.")
         self.ad = ad
         self.where = f"Line {self.number} ({self.text!r})"
 
@@ -1041,17 +1048,13 @@ class Editor:
             groups.append(merged)
         return [sorted(g, key=lambda ln: ln.number) for g in groups]
 
-    def apply(self, out, shapes=None):
+    def apply(self, out):
         boxes = []
         self.placed = {}
         for group in self.touching_groups():
             if not any(ln.new is not None for ln in group):
                 continue
-            if shapes is not None:
-                if len(group) > 1:
-                    raise EditRefused(f"Line {group[0].number}: lines that touch cannot take shapes from an edited image.")
-                boxes += shapes.draw_line(group[0], out)
-            elif len(group) == 1:
+            if len(group) == 1:
                 boxes += self.draw_line(group[0], out)
             else:
                 boxes.append(self.draw_block(group, out))
@@ -1181,152 +1184,39 @@ class Editor:
         return results
 
 
-# ---------------------------------------------------------------- shapes from an edited image
-
-class Shapes:
-    """The shapes of new text, taken from a copy of the ad that was edited elsewhere."""
-
-    def __init__(self, ad, path, editor):
-        if not os.path.isfile(path):
-            raise InputProblem("I could not find the edited image. Upload it again.")
-        image = Image.open(path)
-        image.load()
-        self.sha256 = sha256_file(path)
-        self.source_pixels = list(image.size)
-        image = image.convert(ad.image.mode)
-        self.trim = trim_bars(image, ad)
-        image = image.crop(self.trim).resize((ad.width, ad.height), Image.LANCZOS)
-        self.edited = Ad(image)
-        self.shift = self._register(ad, editor)
-
-    def _register(self, ad, editor):
-        fixed = [line for line in editor.lines if line.new is None]
-        if not fixed:
-            return (0, 0)
-        best = None
-        for dy in range(-3, 4):
-            for dx in range(-3, 4):
-                error = 0
-                for line in fixed:
-                    x0, y0, x1, y1 = line.box
-                    for y in range(y0, y1 + 1):
-                        for x in range(x0, x1 + 1):
-                            ex, ey = x + dx, y + dy
-                            if 0 <= ex < ad.width and 0 <= ey < ad.height:
-                                error += distance(ad.get(x, y)[:3], self.edited.get(ex, ey)[:3])
-                if best is None or error < best[0]:
-                    best = (error, dx, dy)
-        return (best[1], best[2])
-
-    def draw_line(self, line, out):
-        dx, dy = self.shift
-        x0, _, x1, _ = line.box
-        grow = max(4, (x1 - x0 + 1) // 3)
-        left, right = max(1, x0 - grow), min(line.ad.width - 2, x1 + grow)
-        # The edited image's own background and text color in this area.
-        border = [self.edited.get(min(max(x + dx, 0), line.ad.width - 1), min(max(y + dy, 0), line.ad.height - 1))
-                  for y in (line.top, line.bottom) for x in range(left, right + 1)]
-        bg = most_common([tuple(c[:3]) for c in border])
-        span = [t - b for t, b in zip(line.color[:3], line.background[:3])]
-        norm = sum(s * s for s in span) or 1
-        shape = {}
-        for y in range(line.top, line.bottom + 1):
-            for x in range(left, right + 1):
-                ex, ey = x + dx, y + dy
-                if not (0 <= ex < line.ad.width and 0 <= ey < line.ad.height):
-                    continue
-                c = self.edited.get(ex, ey)
-                t = sum((a - b) * s for a, b, s in zip(c[:3], bg, span)) / norm
-                t = (t - SHAPE_FLOOR) / (1 - SHAPE_FLOOR)
-                if t > 0:
-                    shape[(x, y)] = min(1.0, t)
-        if not shape:
-            raise EditRefused(f"Line {line.number}: I found no new text in the edited image.")
-        xs = [x for x, _ in shape]
-        box = (min(min(xs), x0) - 1, line.top, max(max(xs), x1) + 1, line.bottom)
-        editor = self
-        editor_check = _ClearCheck(line)
-        editor_check(box)
-        for y in range(line.top, line.bottom + 1):
-            for x in range(box[0], box[2] + 1):
-                out.px[x, y] = line.background
-        for (x, y), t in shape.items():
-            out.px[x, y] = tuple(int(round(b + t * s)) for b, s in zip(line.background, line.span))
-        return [box]
-
-
-class _ClearCheck:
-    def __init__(self, line):
-        self.line = line
-
-    def __call__(self, box):
-        x0, y0, x1, y1 = box
-        lx0, _, lx1, _ = self.line.box
-        for y in range(y0, y1 + 1):
-            for x in range(x0, x1 + 1):
-                if lx0 - 1 <= x <= lx1 + 1:
-                    continue
-                if distance(self.line.ad.get(x, y), self.line.background) > BACKGROUND_TOLERANCE:
-                    raise FitProblem(
-                        f"Line {self.line.number}: the new text in the edited image is wider than "
-                        "the old text and would cover something next to it.")
-
-
-def trim_bars(image, ad):
-    """The box of the edited image without plain bars that the generator added at its edges."""
-    px = image.load()
-    w, h = image.size
-
-    def plain_row(y):
-        first = px[0, y]
-        return all(distance(px[x, y], first) <= 12 for x in range(0, w, max(1, w // 200)))
-
-    def plain_col(x):
-        first = px[x, 0]
-        return all(distance(px[x, y], first) <= 12 for y in range(0, h, max(1, h // 200)))
-    edge_color = ad.get(ad.width // 2, 0)
-    top = 0
-    while top < h // 3 and plain_row(top) and distance(px[0, top], edge_color) > INK_THRESHOLD:
-        top += 1
-    bottom = h - 1
-    edge_color = ad.get(ad.width // 2, ad.height - 1)
-    while bottom > 2 * h // 3 and plain_row(bottom) and distance(px[0, bottom], edge_color) > INK_THRESHOLD:
-        bottom -= 1
-    left = 0
-    edge_color = ad.get(0, ad.height // 2)
-    while left < w // 3 and plain_col(left) and distance(px[left, 0], edge_color) > INK_THRESHOLD:
-        left += 1
-    right = w - 1
-    edge_color = ad.get(ad.width - 1, ad.height // 2)
-    while right > 2 * w // 3 and plain_col(right) and distance(px[right, 0], edge_color) > INK_THRESHOLD:
-        right -= 1
-    return (left, top, right + 1, bottom + 1)
-
-
 # ---------------------------------------------------------------- checks and outputs
+
+def changed_mask(original, edited):
+    """A grayscale image that is not zero where any channel (alpha too) differs.
+
+    Do not call getbbox() on an RGBA difference: for RGBA, Pillow looks only at the
+    alpha channel, and two opaque images differ in alpha nowhere. So every band is
+    merged into one grayscale mask first.
+    """
+    bands = ImageChops.difference(original, edited).split()
+    mask = bands[0]
+    for band in bands[1:]:
+        mask = ImageChops.lighter(mask, band)
+    return mask
+
+
+def count_nonzero(mask):
+    return mask.size[0] * mask.size[1] - mask.histogram()[0]
+
 
 def pixels_changed_outside(original, edited, boxes):
     """Count pixels that differ between the two images outside the boxes (inclusive)."""
     if original.size != edited.size or original.mode != edited.mode:
         return None
-    diff = ImageChops.difference(original, edited)
-    mask = Image.new("L", original.size, 255)
+    mask = changed_mask(original, edited)
     draw = ImageDraw.Draw(mask)
     for x0, y0, x1, y1 in boxes:
         draw.rectangle((x0, y0, x1, y1), fill=0)
-    black = Image.new(diff.mode, diff.size)
-    outside = Image.composite(diff, black, mask)
-    if outside.getbbox() is None:
-        return 0
-    data = outside.getdata()
-    return sum(1 for value in data if any(value))
+    return count_nonzero(mask)
 
 
 def pixels_changed(original, edited):
-    diff = ImageChops.difference(original, edited)
-    if diff.getbbox() is None:
-        return 0
-    return sum(1 for value in diff.getdata() if any(value))
+    return count_nonzero(changed_mask(original, edited))
 
 
 def write_before_after(original, edited, boxes, path):
@@ -1420,7 +1310,7 @@ def load_edits(path):
     return spec
 
 
-def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_license=None, shapes_from=None):
+def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_license=None):
     build_ads.check_environment()
     spec = load_edits(edits_path)
     if font:
@@ -1428,11 +1318,10 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
     image, facts = load_ad(ad_path)
     ad = Ad(image)
     editor = Editor(ad, spec, font)
-    shapes = Shapes(ad, shapes_from, editor) if shapes_from else None
     out_image = image.copy()
     out = Ad(out_image)
     boxes = []
-    boxes = editor.apply(out, shapes)
+    boxes = editor.apply(out)
     os.makedirs(out_dir, exist_ok=True)
     stem = os.path.splitext(os.path.basename(ad_path))[0]
     out_path = os.path.join(out_dir, f"{stem}-edited.png")
@@ -1488,9 +1377,6 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
                          for kind, scores in sorted(fonts.items())},
         "warnings": result_warnings,
     }
-    if shapes is not None:
-        manifest["shapes_from"] = {"sha256": shapes.sha256, "pixels": shapes.source_pixels,
-                                   "trimmed_to": list(shapes.trim), "shift": list(shapes.shift)}
     if font:
         manifest["uploaded_font"] = {"file": os.path.basename(font), "sha256": sha256_file(font),
                                      "license": FONT_LICENSES[font_license]}
@@ -1547,13 +1433,12 @@ def main(argv=None):
     p_apply.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     p_apply.add_argument("--font")
     p_apply.add_argument("--font-license", choices=sorted(FONT_LICENSES))
-    p_apply.add_argument("--shapes-from")
     args = parser.parse_args(argv)
     try:
         if args.command == "lines":
             result = lines_command(args.ad, args.region, args.out)
         else:
-            result = edit(args.ad, args.edits, args.out, args.limit, args.font, args.font_license, args.shapes_from)
+            result = edit(args.ad, args.edits, args.out, args.limit, args.font, args.font_license)
     except AdProblem as problem:
         print(json.dumps({"ok": False, "kind": problem.kind, "problem": str(problem)}, indent=2))
         print(f"PROBLEM: {problem}", file=sys.stderr)
