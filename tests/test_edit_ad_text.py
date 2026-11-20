@@ -45,6 +45,10 @@ def load(which, size):
         return json.load(handle)
 
 
+def files_in(folder):
+    return sorted(os.listdir(folder)) if os.path.isdir(folder) else []
+
+
 def outside_count(original_path, edited_path, boxes):
     """An independent count of changed pixels outside the boxes (not the script's own function)."""
     a = Image.open(original_path)
@@ -195,10 +199,45 @@ def test_missing_punctuation_is_refused_by_name(tmp_path):
         edit_ad_text.edit(ad_path("970x250"), write_edits(tmp_path, data), str(tmp_path / "out"))
 
 
+@pytest.mark.parametrize("fmt,extension", [("WEBP", "webp"), ("GIF", "gif"), ("BMP", "bmp")])
+def test_refuses_files_that_are_not_png(tmp_path, fmt, extension):
+    path = tmp_path / f"ad.{extension}"
+    Image.open(ad_path("970x250")).convert("RGB").save(path, fmt)
+    with pytest.raises(edit_ad_text.EditRefused, match="not a PNG"):
+        edit_ad_text.edit(str(path), edits_path("december", "970x250"), str(tmp_path / "out"))
+
+
+def test_refuses_a_16_bit_png(tmp_path):
+    path = tmp_path / "ad.png"
+    Image.new("I;16", (970, 250), 1000).save(path)
+    with pytest.raises(edit_ad_text.EditRefused, match="color format"):
+        edit_ad_text.edit(str(path), edits_path("december", "970x250"), str(tmp_path / "out"))
+
+
+def test_refuses_text_at_the_top_edge(tmp_path):
+    image = Image.new("RGB", (200, 60), (9, 61, 63))
+    ImageDraw.Draw(image).rectangle((40, 0, 80, 8), fill=(255, 255, 255))
+    path = tmp_path / "ad.png"
+    image.save(path)
+    data = {"requested_by": "test", "lines": [{"box": [40, 0, 80, 8], "text": "I", "new": "1"}]}
+    with pytest.raises(edit_ad_text.EditRefused, match="edge"):
+        edit_ad_text.edit(str(path), write_edits(tmp_path, data), str(tmp_path / "out"))
+
+
+def test_a_font_without_the_character_cannot_draw_it():
+    """A font draws its "missing character" box for a character it lacks; that is not a glyph."""
+    fonts = os.path.join(ROOT, "skills", "ad-builder", "assets", "fonts")
+    for name in sorted(os.listdir(fonts)):
+        if name.endswith(".ttf"):
+            path = os.path.join(fonts, name)
+            assert edit_ad_text.render_char(path, "\ue123", 12) is None, name
+            assert edit_ad_text.render_char(path, "5", 12) is not None, name
+
+
 def test_refuses_a_jpeg(tmp_path):
     path = tmp_path / "ad.jpg"
     Image.open(ad_path("970x250")).convert("RGB").save(path, quality=95)
-    with pytest.raises(edit_ad_text.EditRefused, match="JPEG"):
+    with pytest.raises(edit_ad_text.EditRefused, match="JPEG.*not a PNG"):
         edit_ad_text.edit(str(path), edits_path("december", "970x250"), str(tmp_path / "out"))
 
 
@@ -217,6 +256,34 @@ def test_read_back_refuses_letters_that_touch(tmp_path):
     data["lines"][0].pop("letter_spacing")
     with pytest.raises(edit_ad_text.EditRefused, match="read the new text back"):
         edit_ad_text.edit(ad_path("300x600"), write_edits(tmp_path, data), str(tmp_path / "out"))
+    assert files_in(tmp_path / "out") == []
+
+
+def test_a_refused_rerun_leaves_no_file(tmp_path):
+    """A good run, then a refused run into the same folder: nothing may look delivered."""
+    out = str(tmp_path / "out")
+    edit_ad_text.edit(ad_path("300x600"), edits_path("december", "300x600"), out)
+    assert len(files_in(out)) == 3
+    data = load("december", "300x600")
+    data["lines"][0].pop("letter_spacing")
+    with pytest.raises(edit_ad_text.EditRefused):
+        edit_ad_text.edit(ad_path("300x600"), write_edits(tmp_path, data), out)
+    assert files_in(out) == []
+
+
+def test_read_back_catches_a_wrong_shape(tmp_path, monkeypatch):
+    """Negative control for the read-back: draw a solid block where a 2 belongs."""
+    real_stamp = edit_ad_text.Editor.stamp
+
+    def blocky(self, line, out, g, x):
+        if g.char == "2" and g.method == "ad":
+            g = edit_ad_text.Glyph("2", [[1.0] * g.width for _ in g.cov], None, g.width, g.height,
+                                   g.descent, "font", {})
+        real_stamp(self, line, out, g, x)
+    monkeypatch.setattr(edit_ad_text.Editor, "stamp", blocky)
+    with pytest.raises(edit_ad_text.CheckFailed, match="did not look like"):
+        edit_ad_text.edit(ad_path("970x250"), edits_path("december", "970x250"), str(tmp_path / "out"))
+    assert files_in(tmp_path / "out") == []
 
 
 def test_self_check_refuses_a_clear_mislabel(tmp_path):
@@ -240,9 +307,9 @@ def test_the_pixel_proof_catches_a_change_outside_the_boxes(tmp_path, monkeypatc
         real_stamp(self, line, out, g, x)
         out.px[0, 0] = (0, 0, 0, 255)
     monkeypatch.setattr(edit_ad_text.Editor, "stamp", leaky)
-    with pytest.raises(edit_ad_text.AdProblem, match="outside the edited boxes"):
+    with pytest.raises(edit_ad_text.CheckFailed, match="outside the edited boxes"):
         edit_ad_text.edit(ad_path("970x250"), edits_path("december", "970x250"), str(tmp_path))
-    assert not os.path.exists(tmp_path / "santas-streetcar-2025-970x250-edited.png")
+    assert files_in(tmp_path) == []
 
 
 def test_pixels_changed_outside_counts_only_outside():
@@ -286,6 +353,9 @@ def test_substitute_font_setting(tmp_path):
     (lambda d: d["lines"][0].update(box=[0, 0, 5000, 10]), "not inside the ad"),
     (lambda d: d["lines"][0].update(use={"1": 99}), "use must map"),
     (lambda d: d["lines"][0].update(box=[0, 0, 969, 249]), "larger than one line"),
+    (lambda d: d["lines"][0].pop("box"), "has no box"),
+    (lambda d: d["lines"][0].update(box=[1, 2, 3]), "four whole numbers"),
+    (lambda d: d["lines"][1].pop("text"), "has no text"),
 ])
 def test_edits_file_checks(tmp_path, change, message):
     data = load("december", "970x250")

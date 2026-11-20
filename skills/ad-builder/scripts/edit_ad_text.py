@@ -58,8 +58,7 @@ MAX_AD_FILE_BYTES = 25_000_000
 MAX_AD_PIXELS = 4_000_000
 MAX_TEXT_CHARS = 80
 MAX_LINES = 40
-# A line of text is at most this big. The cut search grows with the square of a
-# word's width, so these limits also bound its time.
+# A line of text is at most this big.
 MAX_LINE_WIDTH = 1200
 MAX_LINE_HEIGHT = 200
 
@@ -89,6 +88,10 @@ SETTINGS = {
 # such as D and E measure almost as close as two copies of D, so a plain "closer" test
 # refuses good ads. To be confirmed on the generated test set.
 MISLABEL_MARGIN = 0.8
+# The read-back: a letter or digit cut again from the saved ad may differ this much from
+# the glyph that was placed. Correct placements measure at most 0.08 on the fixtures and
+# 0.039 on the generated set; a different shape measures 0.2 or more.
+READ_BACK_TOLERANCE = 0.2
 # Glyphs that look the same when turned by 180 degrees into another character.
 TURNED = {"9": "6", "6": "9"}
 PUNCTUATION = set(".,:;'!-")
@@ -98,6 +101,13 @@ SAFE_TEXT = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 
 class EditRefused(AdProblem):
     exit_code = 6
     kind = "refused"
+
+
+class CheckFailed(AdProblem):
+    """A check of the script's own output failed. This is a fault in the script, not bad input."""
+
+    exit_code = 1
+    kind = "check"
 
 
 # ---------------------------------------------------------------- small helpers
@@ -162,13 +172,15 @@ def load_ad(path):
             raise InputProblem("I could not open the ad file. It may be damaged, or in a format I cannot read. Send it as a PNG.")
     if getattr(image, "n_frames", 1) > 1:
         raise InputProblem("The ad is animated. I can edit only a still image.")
-    if image.format not in ("PNG", "GIF", "BMP", "WEBP") or (image.format == "WEBP" and not image.info.get("lossless")):
-        # Decided by the operator on 2026-11-19: a JPEG (or other lossy) file, such as a photo of
-        # a printed poster, is out of scope. Its text is not plain text on a plain background.
+    if image.format != "PNG":
+        # Decided by the operator on 2026-11-19: a JPEG, such as a photo of a printed poster,
+        # is out of scope. Its text is not plain text on a plain background.
         raise EditRefused(
-            "The ad is a JPEG (or another lossy format), for example a photo or a scan. I can change "
-            "text only in a PNG of a digital ad, where the text is plain. Ask the advertiser for a "
-            "PNG, or for the ad's source file.")
+            f"The ad is a {image.format or 'file of an unknown type'}, not a PNG. I can change text only "
+            "in a PNG of a digital ad. A JPEG, a photo, or a scan does not have plain text. Ask the "
+            "advertiser for a PNG, or for the ad's source file.")
+    if image.mode not in ("RGB", "RGBA", "P", "PA", "L", "LA"):
+        raise EditRefused(f"The ad uses a color format that I cannot edit safely ({image.mode}). Ask for an 8-bit PNG.")
     facts = {
         "file": os.path.basename(path),
         "format": image.format or "unknown",
@@ -259,7 +271,7 @@ def write_lines_preview(ad, region, boxes, path):
         draw.rectangle(rect, outline=(255, 0, 255), width=2)
         draw.text((4, (by0 - oy) * k), str(n), fill=(200, 0, 200))
         draw.line((24, (by0 - oy) * k + 6, rect[0], (by0 - oy) * k + 6), fill=(255, 0, 255))
-    canvas.save(path)
+    canvas.save(path, "PNG")
 
 
 # ---------------------------------------------------------------- one line of text
@@ -329,6 +341,7 @@ def align_word(word, runs, mass):
     refs = [reference_width(c) for c in word]
     scale = (last - first + 1) / sum(refs)
     expected = [r * scale for r in refs]
+    widest = int(4 * max(expected)) + 4  # bounds the search: no character is wider than this
     starts = [first] + [x for x, _ in candidates]
     cost_at = {first: 0.0}
     cost_at.update({x: c for x, c in candidates})
@@ -348,7 +361,8 @@ def align_word(word, runs, mass):
         for x in starts:
             if x <= first:
                 continue
-            options = [(c + piece(p, x, k - 1) + cost_at[x], p) for p, (c, _) in best[k - 1].items() if p < x]
+            options = [(c + piece(p, x, k - 1) + cost_at[x], p) for p, (c, _) in best[k - 1].items()
+                       if p < x and x - p <= widest]
             if options:
                 best[k][x] = min(options)
     final = [(c + piece(p, end, n - 1), p) for p, (c, _) in best[n - 1].items() if p < end]
@@ -430,7 +444,7 @@ class Line:
         paints into another line.
         """
         x0, y0, x1, y1 = self.box
-        if x0 < 1 or y0 < 0 or x1 >= self.ad.width - 1 or y1 >= self.ad.height:
+        if x0 < 1 or y0 < 1 or x1 >= self.ad.width - 1 or y1 >= self.ad.height - 1:
             raise EditRefused(f"{self.where}: the text is too close to the edge of the ad to change safely.")
         blocked = set()
         self.touching = []
@@ -629,8 +643,22 @@ def check_font_upload(path, license_key):
             raise InputProblem("The font file is not a TTF or OTF font.")
 
 
+_MISSING = "\ue000"  # a private-use code point: a font draws its "missing character" box for it
+
+
 def render_char(path, char, height, scale=4):
-    """Draw one character so that its ink is `height` rows tall. Returns (coverage rows, descent)."""
+    """Draw one character so that its ink is `height` rows tall. Returns coverage rows, or None.
+
+    None when the font cannot draw the character: a font without it draws its
+    "missing character" box, which is the same as the box for a private-use code point.
+    """
+    try:
+        probe = ImageFont.truetype(path, 64)
+        drawn, missing = probe.getmask(char), probe.getmask(_MISSING)
+        if drawn.size == missing.size and bytes(drawn) == bytes(missing):
+            return None
+    except Exception:
+        return None
     best = None
     for px in range(max(4, height - 2), height * 3 + 6):
         try:
@@ -655,7 +683,6 @@ def render_char(path, char, height, scale=4):
     small, box = best
     data = small.load()
     cov = [[data[x, y] / 255.0 for x in range(box[0], box[2])] for y in range(box[1], box[3])]
-    # The baseline of the drawn character: the ink bottom of a reference digit.
     return cov
 
 
@@ -838,7 +865,7 @@ class Editor:
 
     # ---- step 4: did the script read the old text correctly?
     def _self_check(self):
-        """Refuse when a glyph looks more like another character than like its own copies."""
+        """Refuse when a glyph looks clearly closer to another character than to its own copies (MISLABEL_MARGIN)."""
         checked = 0
         for line in self.lines:
             for g in line.glyphs:
@@ -1156,10 +1183,13 @@ class Editor:
 
     # ---- step 7: read the new text back
     def read_back(self, edited):
-        """Cut each edited line of the saved ad again, with its new text, and check every glyph's place.
+        """Cut each edited line of the saved ad again, with its new text, and check every glyph.
 
-        This proves that the new text can be read as the intended characters: words
-        are apart, letters do not run together, and each glyph is where it was put.
+        This proves that words are apart, that letters do not run together, and that
+        each glyph cut again from the saved file is where it was put and has the shape
+        of the glyph that was placed. It does not prove that the placed glyph is the
+        right character: the labels come from the edits file, and the seller's zoomed
+        approval checks them.
         """
         ad = Ad(edited)
         results = []
@@ -1167,19 +1197,26 @@ class Editor:
             xs = [x for _, x, _ in placements] + [x + g.width - 1 for g, x, _ in placements]
             box = [min(min(xs), line.strong[0]), line.strong[1], max(max(xs), line.strong[2]), line.strong[3]]
             others = [ln.given_box for ln in self.lines if ln is not line]
-            again = Line(ad, line.index, {"box": [max(0, box[0]), box[1], min(ad.width - 1, box[2]), box[3]], "text": line.new})
-            again.settings = line.settings
             try:
+                again = Line(ad, line.index, {"box": [max(0, box[0]), box[1], min(ad.width - 1, box[2]), box[3]], "text": line.new})
+                again.settings = line.settings
                 again.grow(others)
                 again.prepare([ln for ln in self.lines if ln is not line])
                 again.segment()
             except AdProblem as problem:
                 raise EditRefused(f"Line {line.number}: I could not read the new text back ({problem}). Nothing was delivered.")
             for (g, x, _), (char, s, e) in zip(placements, again.runs):
-                if char != g.char or abs(s - x) > 1 or abs(e - (x + g.width - 1)) > 1:
+                if abs(s - x) > 1 or abs(e - (x + g.width - 1)) > 1:
                     raise EditRefused(
                         f"Line {line.number}: when I read the new text back, the {g.char!r} was not where I put "
                         "it, so letters may run together. Try more letter spacing. Nothing was delivered.")
+                # Punctuation is always a copy of the ad's own mark (a missing mark is refused, never
+                # drawn), and a period has so little ink that one edge pixel of a neighbor dominates
+                # the measure. So only letters and digits get the shape check.
+                if char not in PUNCTUATION and coverage_distance(g.cov, again.glyph(char, s, e).cov) > READ_BACK_TOLERANCE:
+                    raise CheckFailed(
+                        f"Line {line.number}: when I read the new text back, the {g.char!r} did not look like "
+                        "the glyph I placed. Nothing was delivered.")
             results.append({"line": line.number, "text": line.new, "glyphs_read_back": len(again.runs)})
         return results
 
@@ -1245,7 +1282,7 @@ def write_before_after(original, edited, boxes, path):
     draw.text((zb.width + 34, zy + 4), f"AFTER, {zk}x", fill=(0, 0, 0))
     canvas.paste(zb, (0, zy + label))
     canvas.paste(za, (zb.width + 30, zy + label))
-    canvas.save(path)
+    canvas.save(path, "PNG")
 
 
 def load_edits(path):
@@ -1273,6 +1310,12 @@ def load_edits(path):
     for n, line in enumerate(lines, 1):
         if not isinstance(line, dict):
             raise InputProblem(f"Line {n} of the edits file must be an object.")
+        if "box" not in line:
+            raise InputProblem(f"Line {n} of the edits file has no box. Copy it from the lines command.")
+        box = line["box"]
+        if (not isinstance(box, list) or len(box) != 4
+                or not all(isinstance(v, int) and not isinstance(v, bool) for v in box)):
+            raise InputProblem(f"Line {n}: the box must be a list of four whole numbers [x0, y0, x1, y1].")
         extra = set(line) - {"box", "text", "new", "align"} - set(SETTINGS) - {"style", "use"}
         if extra:
             raise InputProblem(f"Line {n} of the edits file has fields I do not know: {', '.join(sorted(extra))}.")
@@ -1280,6 +1323,8 @@ def load_edits(path):
             if field == "new" and field not in line:
                 continue
             value = line.get(field)
+            if field == "text" and "text" not in line:
+                raise InputProblem(f"Line {n} of the edits file has no text.")
             if not isinstance(value, str) or not value.strip() or len(value) > MAX_TEXT_CHARS:
                 raise InputProblem(f"Line {n}: {field} must be text of 1 to {MAX_TEXT_CHARS} characters.")
             if value != value.strip() or "  " in value:
@@ -1310,8 +1355,41 @@ def load_edits(path):
     return spec
 
 
+def output_paths(out_dir, ad_path):
+    stem = os.path.splitext(os.path.basename(ad_path))[0]
+    return stem, {
+        "edited": os.path.join(out_dir, f"{stem}-edited.png"),
+        "before_after": os.path.join(out_dir, f"{stem}-before-after.png"),
+        "manifest": os.path.join(out_dir, f"{stem}-edit-manifest.json"),
+    }
+
+
 def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_license=None):
+    """Make the edit. The three output files appear only when every check passed.
+
+    The files are written under temporary names and moved into place at the end. A
+    refusal or a failure removes the temporary files, and also removes the outputs of
+    an earlier run for the same ad, so that a refused rerun cannot leave an old or a
+    refused file that looks delivered.
+    """
     build_ads.check_environment()
+    stem, final = output_paths(out_dir, ad_path)
+    for path in final.values():
+        if os.path.isfile(path):
+            os.remove(path)
+    temp = {key: os.path.join(out_dir, f".{os.path.basename(path)}.tmp") for key, path in final.items()}
+    try:
+        result = _edit(ad_path, edits_path, out_dir, limit, font, font_license, stem, final, temp)
+        for key in ("edited", "before_after", "manifest"):
+            os.replace(temp[key], final[key])
+        return result
+    finally:
+        for path in temp.values():
+            if os.path.isfile(path):
+                os.remove(path)
+
+
+def _edit(ad_path, edits_path, out_dir, limit, font, font_license, stem, final, temp):
     spec = load_edits(edits_path)
     if font:
         check_font_upload(font, font_license)
@@ -1320,30 +1398,25 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
     editor = Editor(ad, spec, font)
     out_image = image.copy()
     out = Ad(out_image)
-    boxes = []
     boxes = editor.apply(out)
     os.makedirs(out_dir, exist_ok=True)
-    stem = os.path.splitext(os.path.basename(ad_path))[0]
-    out_path = os.path.join(out_dir, f"{stem}-edited.png")
-    out_image.save(out_path, "PNG", optimize=True)
+    out_image.save(temp["edited"], "PNG", optimize=True)
 
     # Prove the properties on the file as saved, read back from disk.
-    with Image.open(out_path) as saved:
+    with Image.open(temp["edited"]) as saved:
         saved.load()
         saved_copy = saved.copy()
     if saved_copy.size != image.size:
-        raise AdProblem("The edited ad came out at a different size. Nothing was delivered.")
+        raise CheckFailed("The edited ad came out at a different size. Nothing was delivered.")
     if saved_copy.mode != image.mode:
-        raise AdProblem("The edited ad came out in a different color mode. Nothing was delivered.")
+        raise CheckFailed("The edited ad came out in a different color mode. Nothing was delivered.")
     outside = pixels_changed_outside(image, saved_copy, boxes)
     if outside != 0:
-        os.remove(out_path)
-        raise AdProblem(f"{outside} pixels outside the edited boxes changed. Nothing was delivered.")
+        raise CheckFailed(f"{outside} pixels outside the edited boxes changed. Nothing was delivered.")
     read_back = editor.read_back(saved_copy)
     inside = pixels_changed(image, saved_copy)
-    size = os.path.getsize(out_path)
-    preview = os.path.join(out_dir, f"{stem}-before-after.png")
-    write_before_after(image, saved_copy, boxes, preview)
+    size = os.path.getsize(temp["edited"])
+    write_before_after(image, saved_copy, boxes, temp["before_after"])
     over = size > limit
     result_warnings = list(editor.warnings)
     if over:
@@ -1358,7 +1431,7 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
         "renderer_version": build_ads.RENDERER_VERSION,
         "requested_by": spec["requested_by"],
         "original": facts,
-        "edited": {"file": os.path.basename(out_path), "bytes": size, "sha256": sha256_file(out_path),
+        "edited": {"file": os.path.basename(final["edited"]), "bytes": size, "sha256": sha256_file(temp["edited"]),
                    "pixels": list(saved_copy.size), "mode": saved_copy.mode, "byte_limit": limit, "over_limit": over},
         "lines": [
             {"line": ln.number, "box": list(ln.box), "text": ln.text, "new": ln.new, "style_group": ln.style,
@@ -1380,14 +1453,13 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
     if font:
         manifest["uploaded_font"] = {"file": os.path.basename(font), "sha256": sha256_file(font),
                                      "license": FONT_LICENSES[font_license]}
-    manifest_path = os.path.join(out_dir, f"{stem}-edit-manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as handle:
+    with open(temp["manifest"], "w", encoding="utf-8") as handle:
         json.dump(manifest, handle, indent=2, ensure_ascii=False)
     return {
         "ok": True,
-        "edited": out_path,
-        "before_after": preview,
-        "manifest": manifest_path,
+        "edited": final["edited"],
+        "before_after": final["before_after"],
+        "manifest": final["manifest"],
         "bytes": size,
         "over_limit": over,
         "pixels_changed_outside_boxes": outside,
