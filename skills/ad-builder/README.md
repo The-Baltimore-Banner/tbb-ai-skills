@@ -50,6 +50,27 @@ Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
   the platform and the workspace settings. See "Where it has run". When it
   cannot, the skill tells the seller to save the image and upload it.
 
+## Changing text in an existing ad (planned)
+
+Decision (BBA1-5054): Ad Builder will change text, such as dates and times, in
+a finished ad that a seller supplies. Decided by the operator, Peter Rasmussen,
+on 2026-11-19, after a request from sales on 2026-11-17. BBA1-5055 builds it.
+Until then, Ad Builder cannot edit an existing ad.
+
+- It goes inside Ad Builder, not in a separate plugin. A routing rule at the
+  top of `SKILL.md` will choose between making new ads and editing an ad.
+- The design is deterministic. The seller approves the boxes. The script
+  rebuilds the new text from glyphs of the same ad, with a font as a fallback
+  for a missing glyph. It proves that no pixel outside the boxes changed. The
+  seller approves the result.
+- The edited ad stays lossless PNG, so that proof holds for the delivered file.
+  The script reports the byte size and warns when the file is over the limit.
+- Generative image editing is not part of it now. An image edited elsewhere
+  may later come in through the same checks, if a probe shows that it can reach
+  the ChatGPT sandbox.
+- The test fixtures are in `tests/fixtures/ad-edits/`. The prototype that
+  proved the method is in `prototypes/edit-ad-text/`.
+
 ## Output
 
 One image per size, plus a zip of all five. Each file must be **50 KB or
