@@ -80,6 +80,18 @@ PAD = 2
 EMPTY_COLUMN = 0.06
 # Coverage below this, in an image edited elsewhere, is texture, not text.
 SHAPE_FLOOR = 0.15
+# Settings that the seller can change through the assistant (step 6), and their ranges.
+SETTINGS = {
+    "letter_spacing": (-3, 6),   # pixels added to the line's own gap between letters
+    "word_spacing": (-6, 12),    # pixels added to the line's own gap between words
+    "nudge_x": (-20, 20),        # pixels to move the new text right (negative: left)
+    "nudge_y": (-3, 3),          # pixels to move the new text down (negative: up)
+}
+# The self-check refuses a glyph only when another character is clearly closer in shape
+# than the glyph's own copies: closer by this factor. At 10-12 pixels, neighbor letters
+# such as D and E measure almost as close as two copies of D, so a plain "closer" test
+# refuses good ads. To be confirmed on the generated test set.
+MISLABEL_MARGIN = 0.8
 # Glyphs that look the same when turned by 180 degrees into another character.
 TURNED = {"9": "6", "6": "9"}
 PUNCTUATION = set(".,:;'!-")
@@ -268,8 +280,12 @@ class Glyph:
     def turned(self, char):
         cov = [list(reversed(row)) for row in reversed(self.cov)]
         pixels = None if self.pixels is None else [list(reversed(row)) for row in reversed(self.pixels)]
-        return Glyph(char, cov, pixels, self.width, self.height, self.descent, "turned",
-                     {"from": self.char, **self.source})
+        g = Glyph(char, cov, pixels, self.width, self.height, self.descent, "turned",
+                  {"from": self.char, **self.source})
+        for name in ("kind", "line", "size", "verified"):
+            if hasattr(self, name):
+                setattr(g, name, getattr(self, name))
+        return g
 
 
 # Relative widths of characters, from a plain sans font, for matching a word to its shapes.
@@ -636,21 +652,34 @@ def render_char(path, char, height, scale=4):
     return cov
 
 
-def coverage_distance(a, b):
-    """Mean difference of two coverage maps, aligned at the bottom and centered across."""
-    h = max(len(a), len(b))
-    w = max(len(a[0]), len(b[0]))
+def coverage_distance(a, b, shift=1):
+    """How different two glyph shapes are: 0 for the same shape, 1 for no overlap at all.
 
-    def place(m):
+    The shapes are bottom-aligned, and moved up to `shift` pixels across and up or
+    down to find their best overlap. The difference is measured relative to the ink
+    of both shapes, so it does not depend on the size of the box.
+    """
+    h = max(len(a), len(b)) + 2 * shift
+    w = max(len(a[0]), len(b[0])) + 2 * shift
+
+    def place(m, dx, dy):
         out = [[0.0] * w for _ in range(h)]
-        dy = h - len(m)
-        dx = (w - len(m[0])) // 2
+        top = h - shift - len(m) + dy
+        left = (w - len(m[0])) // 2 + dx
         for y, row in enumerate(m):
             for x, v in enumerate(row):
-                out[y + dy][x + dx] = v
+                out[top + y][left + x] = v
         return out
-    pa, pb = place(a), place(b)
-    return sum(abs(pa[y][x] - pb[y][x]) for y in range(h) for x in range(w)) / (h * w)
+    pa = place(a, 0, 0)
+    ink = sum(map(sum, a)) + sum(map(sum, b)) or 1.0
+    best = None
+    for dy in range(-shift, shift + 1):
+        for dx in range(-shift, shift + 1):
+            pb = place(b, dx, dy)
+            diff = sum(abs(pa[y][x] - pb[y][x]) for y in range(h) for x in range(w))
+            if best is None or diff < best:
+                best = diff
+    return best / ink
 
 
 def score_fonts(samples, upload=None):
@@ -672,89 +701,279 @@ def score_fonts(samples, upload=None):
 
 # ---------------------------------------------------------------- the edit
 
+def kind_of(char):
+    if char.isdigit():
+        return "digit"
+    if char.isalpha():
+        return "letter"
+    return "punct"
+
+
+def size_classes(heights):
+    """Group glyph heights that differ by at most one pixel (anti-aliasing). Maps height -> class height."""
+    out = {}
+    group = []
+    for h in sorted(set(heights)):
+        if group and h - group[-1] > 1:
+            for g in group:
+                out[g] = max(group)
+            group = []
+        group.append(h)
+    for g in group:
+        out[g] = max(group)
+    return out
+
+
 class Editor:
+    """Plan and draw the edit, after checking that the script read the old text correctly."""
+
     def __init__(self, ad, spec, font_upload=None):
         self.ad = ad
+        self.spec = spec
         self.lines = [Line(ad, i, item) for i, item in enumerate(spec["lines"])]
         for line in self.lines:
+            line.settings = spec["lines"][line.index]
             line.grow([other.given_box for other in self.lines if other is not line])
         for line in self.lines:
             line.prepare([other for other in self.lines if other is not line])
-        self.inventory = {}
         self.warnings = []
         for line in self.lines:
             line.segment()
-            for note, count in sorted(Counter(line.notes).items()):
-                self.warnings.append(f"Line {line.number}: {note} ({count}x). Check the result closely.")
+            for note in line.notes:
+                self.warnings.append(f"Line {line.number}: {note}. Check the result closely.")
             line.glyphs = []
             for c, s, e in line.runs:
                 g = line.glyph(c, s, e)
+                g.kind = kind_of(c)
+                g.line = line
                 line.glyphs.append(g)
-                self.inventory.setdefault(c, []).append((line, g))
+        self._classify_sizes()
+        self._group_styles()
+        self._self_check()
         self.font_upload = font_upload
+        self.substitute = spec.get("substitute_font")
         self._font_scores = {}
         self.used = []
 
-    def class_height(self, line, char):
-        same = [g.ink_height() for c, items in self.inventory.items() for ln, g in items
-                if ln is line and c not in PUNCTUATION and (c.isdigit() == char.isdigit())]
-        if not same:
-            same = [g.ink_height() for c, items in self.inventory.items() for ln, g in items
-                    if c not in PUNCTUATION and (c.isdigit() == char.isdigit())]
-        return sorted(same)[len(same) // 2] if same else line.box[3] - line.box[1] + 1
+    # ---- steps 2 and 3: sizes and styles
+    def _classify_sizes(self):
+        for line in self.lines:
+            for kind in ("digit", "letter"):
+                glyphs = [g for g in line.glyphs if g.kind == kind]
+                classes = size_classes([g.ink_height() for g in glyphs])
+                for g in glyphs:
+                    g.size = classes[g.ink_height()]
+            for g in line.glyphs:
+                if g.kind == "punct":
+                    g.size = 0
+            # Small capitals: every word that starts with a letter starts with a taller letter.
+            starts, rest = [], []
+            i = 0
+            for word in line.text.split(" "):
+                glyphs = line.glyphs[i:i + len(word)]
+                i += len(word)
+                letters = [g for g in glyphs if g.kind == "letter"]
+                if glyphs and glyphs[0].kind == "letter" and len(letters) > 1:
+                    starts.append(glyphs[0].size)
+                    rest += [g.size for g in letters[1:]]
+            line.small_caps = bool(starts) and bool(rest) and min(starts) > max(rest)
+            letters = [g.size for g in line.glyphs if g.kind == "letter"]
+            line.letter_size = Counter(rest if line.small_caps else letters).most_common(1)[0][0] if letters else None
+            line.cap_size = max(starts) if line.small_caps else line.letter_size
+            digits = [g.size for g in line.glyphs if g.kind == "digit"]
+            line.digit_size = Counter(digits).most_common(1)[0][0] if digits else None
 
-    def pick(self, line, char):
-        """The glyph for char on this line: from the ad, turned, or from the best font."""
-        target = self.class_height(line, char)
-        items = self.inventory.get(char)
-        if items:
-            ranked = sorted(items, key=lambda it: (it[0] is not line, abs(it[1].ink_height() - target), it[0].number, it[1].source["x"]))
-            return ranked[0][1]
+    def _shape_match(self, a, b):
+        """True when glyph a looks more like glyph b than like any glyph of another character."""
+        same = coverage_distance(a.cov, b.cov)
+        others = [coverage_distance(a.cov, g.cov) for ln in self.lines for g in ln.glyphs
+                  if g.kind == a.kind and g.char != a.char and abs(g.size - a.size) <= 1]
+        return not others or same < min(others)
+
+    def _group_styles(self):
+        """Lines are in one style group when they share a character of the same size and shape.
+
+        A "style" label in the edits file overrides this: lines with the same label
+        are one group, and lines with different labels are never grouped.
+        """
+        parent = {ln: ln for ln in self.lines}
+
+        def root(ln):
+            while parent[ln] is not ln:
+                ln = parent[ln]
+            return ln
+        labels = {ln: ln.settings.get("style") for ln in self.lines}
+        for i, a in enumerate(self.lines):
+            for b in self.lines[i + 1:]:
+                la, lb = labels[a], labels[b]
+                if la is not None and lb is not None:
+                    if la == lb:
+                        parent[root(a)] = root(b)
+                    continue
+                linked = False
+                for ga in a.glyphs:
+                    for gb in b.glyphs:
+                        if (ga.kind != "punct" and ga.char == gb.char and abs(ga.size - gb.size) <= 1
+                                and self._shape_match(ga, gb) and self._shape_match(gb, ga)):
+                            linked = True
+                            break
+                    if linked:
+                        break
+                if linked:
+                    parent[root(a)] = root(b)
+        groups = {}
+        for ln in self.lines:
+            groups.setdefault(root(ln), []).append(ln)
+        self.style_groups = sorted((sorted(g, key=lambda ln: ln.number) for g in groups.values()), key=lambda g: g[0].number)
+        for n, group in enumerate(self.style_groups, 1):
+            for ln in group:
+                ln.style = n
+
+    # ---- step 4: did the script read the old text correctly?
+    def _self_check(self):
+        """Refuse when a glyph looks more like another character than like its own copies."""
+        checked = 0
+        for line in self.lines:
+            for g in line.glyphs:
+                g.verified = False
+                if g.kind == "punct":
+                    continue
+                twins = [t for ln in self.lines if ln.style == line.style for t in ln.glyphs
+                         if t is not g and t.char == g.char and abs(t.size - g.size) <= 1]
+                if not twins:
+                    continue
+                same = min(coverage_distance(g.cov, t.cov) for t in twins)
+                others = [(coverage_distance(g.cov, o.cov), o) for ln in self.lines if ln.style == line.style
+                          for o in ln.glyphs if o.kind == g.kind and o.char != g.char and abs(o.size - g.size) <= 1]
+                if others:
+                    nearest, other = min(others, key=lambda item: item[0])
+                    if nearest < MISLABEL_MARGIN * same:
+                        raise EditRefused(
+                            f"Line {line.number}: the {g.char!r} at x={g.source['x']} looks more like the "
+                            f"{other.char!r} in line {other.line.number} than like the other {g.char!r}s. Check "
+                            "the text of the lines in the preview; if it is right, the letters are too small "
+                            "or too close for me to read safely.")
+                g.verified = True
+                checked += 1
+        self.verified_glyphs = checked
+
+    # ---- step 5: choose glyphs
+    def target_size(self, line, char, position, word):
+        kind = kind_of(char)
+        if kind == "digit":
+            return line.digit_size or self._group_size(line, "digit")
+        if kind == "letter":
+            if line.small_caps:
+                first = position == 0 or not any(c.isalpha() for c in word[:position])
+                return line.cap_size if first else line.letter_size
+            return line.letter_size or self._group_size(line, "letter")
+        return 0
+
+    def _group_size(self, line, kind):
+        sizes = [g.size for ln in self.lines if ln.style == line.style for g in ln.glyphs if g.kind == kind]
+        return Counter(sizes).most_common(1)[0][0] if sizes else line.strong[3] - line.strong[1] + 1
+
+    def pick(self, line, char, size):
+        """The glyph for char: from the same style group and size, turned, or drawn with a font."""
+        use = line.settings.get("use", {}).get(char)
+        pool = [g for ln in self.lines for g in ln.glyphs
+                if g.char == char and (ln.number == use if use else ln.style == line.style)]
+        kind = kind_of(char)
+        if kind == "punct":
+            ranked = sorted(pool, key=lambda g: (g.line is not line, g.line.number, g.source["x"]))
+            if ranked:
+                return ranked[0]
+        else:
+            fitting = [g for g in pool if abs(g.size - size) <= 1]
+            ranked = sorted(fitting, key=lambda g: (not g.verified, g.line is not line, abs(g.size - size), g.line.number, g.source["x"]))
+            if ranked:
+                return ranked[0]
+            if use:
+                raise InputProblem(f"Line {line.number}: line {use} has no {char!r} of the right size to use.")
         twin = TURNED.get(char)
-        if twin and twin in self.inventory:
-            base = sorted(self.inventory[twin], key=lambda it: (it[0] is not line, abs(it[1].ink_height() - target)))[0][1]
-            return base.turned(char)
-        return self.font_glyph(line, char, target)
+        if twin:
+            base = [g for ln in self.lines if ln.style == line.style for g in ln.glyphs
+                    if g.char == twin and abs(g.size - size) <= 1]
+            if base:
+                return sorted(base, key=lambda g: (not g.verified, g.line is not line, g.line.number))[0].turned(char)
+        elsewhere = [g for ln in self.lines if ln.style != line.style for g in ln.glyphs
+                     if g.char == char and abs(g.size - size) <= 1]
+        if elsewhere and line.settings.get("style") is None:
+            other = elsewhere[0].line
+            raise InputProblem(
+                f"Line {line.number} needs {char!r}. I found one only in line {other.number}, and I cannot "
+                f"tell whether lines {line.number} and {other.number} use the same font. Look at the lines "
+                "preview. If they match, give both lines the same \"style\" label in the edits file; if not, "
+                "give them different labels.")
+        if kind == "punct":
+            raise EditRefused(f"Line {line.number}: the ad has no {char!r} that I can copy.")
+        return self.font_glyph(line, char, size)
 
-    def font_scores(self, kind):
-        """Fonts ranked by how well they re-draw this ad's own glyphs of one kind (digits or letters)."""
-        if kind not in self._font_scores:
-            samples = [items[0][1] for c, items in sorted(self.inventory.items())
-                       if c.isalnum() and (c.isdigit() == (kind == "digit"))]
+    def font_scores(self, line, kind):
+        """Fonts ranked by how well they re-draw this style group's own glyphs of one kind."""
+        key = (line.style, kind)
+        if key not in self._font_scores:
+            seen, samples = set(), []
+            for ln in self.lines:
+                if ln.style != line.style:
+                    continue
+                for g in ln.glyphs:
+                    if g.kind == kind and g.char not in seen:
+                        seen.add(g.char)
+                        samples.append(g)
             if not samples:
-                samples = [items[0][1] for c, items in sorted(self.inventory.items()) if c.isalnum()]
+                samples = [g for ln in self.lines if ln.style == line.style for g in ln.glyphs if g.kind != "punct"]
             scores = score_fonts(samples[:12], self.font_upload)
             if not scores:
                 raise EnvironmentProblem("I could not load any font to draw a missing character. The skill package may be incomplete.")
-            self._font_scores[kind] = scores
-        return self._font_scores[kind]
+            self._font_scores[key] = scores
+        return self._font_scores[key]
 
-    def font_glyph(self, line, char, target):
-        for choice in self.font_scores("digit" if char.isdigit() else "letter"):
-            cov = render_char(choice["path"], char, target)
+    def font_glyph(self, line, char, size):
+        choices = self.font_scores(line, kind_of(char))
+        if self.substitute:
+            chosen = [c for c in choices if c["font"] == self.substitute]
+            if not chosen:
+                raise InputProblem(f"The substitute font {self.substitute!r} is not one I have. "
+                                   f"I have: {', '.join(c['font'] for c in choices)}.")
+            choices = chosen
+        for choice in choices:
+            cov = render_char(choice["path"], char, size)
             if cov is None:
                 continue
             ink = [i for i, row in enumerate(cov) if max(row) > 0.3]
-            descent = 0
             if ink:
-                # Characters in a date or time sit on the baseline.
-                cov = cov[:ink[-1] + 1]
-            return Glyph(char, cov, None, len(cov[0]), len(cov), descent, "font",
-                         {"font": choice["font"], "origin": choice["origin"], "fit_error": choice["error"]})
+                cov = cov[:ink[-1] + 1]  # a date or a time sits on the baseline
+            g = Glyph(char, cov, None, len(cov[0]), len(cov), 0, "font",
+                      {"font": choice["font"], "origin": choice["origin"], "fit_error": choice["error"],
+                       "chosen_by": "seller" if self.substitute else "best score"})
+            g.kind, g.line, g.size, g.verified = kind_of(char), line, size, False
+            return g
         raise EditRefused(f"Line {line.number}: no font that I have can draw the character {char!r}.")
 
-    # drawing
+    # ---- drawing
+    def spacing(self, line):
+        letter_gap, space_gap, punct_gap = line.gaps()
+        letter_gap += line.settings.get("letter_spacing", 0)
+        punct_gap += line.settings.get("letter_spacing", 0)
+        space_gap += line.settings.get("word_spacing", 0)
+        return max(0, letter_gap), max(1, space_gap), max(0, punct_gap)
+
     def layout(self, line, text, letter_gap, space_gap, punct_gap):
         glyphs, gaps = [], []
         pending_space = False
+        word, position = "", 0
         for ch in text:
             if ch == " ":
                 pending_space = True
+                word, position = "", 0
                 continue
             if glyphs:
                 gaps.append(space_gap if pending_space else (punct_gap if ch in PUNCTUATION else letter_gap))
             pending_space = False
-            glyphs.append(self.pick(line, ch))
+            word += ch
+            glyphs.append(self.pick(line, ch, self.target_size(line, ch, position, word)))
+            position += 1
         return glyphs, gaps
 
     def plan(self, line):
@@ -766,12 +985,12 @@ class Editor:
         own spacing and centered where the old word was. When a changed word would
         run into its neighbor, or the number of words changes, the whole line is rebuilt.
         """
-        letter_gap, space_gap, punct_gap = line.gaps()
+        letter_gap, space_gap, punct_gap = self.spacing(line)
+        nudge = line.settings.get("nudge_x", 0)
         old_words = line.text.split(" ")
         new_words = line.new.split(" ")
-        if len(old_words) == len(new_words):
-            placements, spans, i, ok = [], [], 0, True
-            taken = []
+        if len(old_words) == len(new_words) and line.settings.get("align") is None:
+            placements, spans, i, taken = [], [], 0, []
             for ow, nw in zip(old_words, new_words):
                 n = len(ow)
                 runs = line.runs[i:i + n]
@@ -783,7 +1002,7 @@ class Editor:
                     continue
                 glyphs, gaps = self.layout(line, nw, letter_gap, space_gap, punct_gap)
                 width = sum(g.width for g in glyphs) + sum(gaps)
-                start = int(round((runs[0][1] + runs[-1][2]) / 2 - (width - 1) / 2))
+                start = int(round((runs[0][1] + runs[-1][2]) / 2 - (width - 1) / 2)) + nudge
                 x = start
                 for g, gap in zip(glyphs, gaps + [0]):
                     placements.append((g, x, True))
@@ -791,27 +1010,26 @@ class Editor:
                 spans.append((min(runs[0][1], start) - 1, max(runs[-1][2], start + width - 1) + 1))
                 taken.append((start, start + width - 1))
             taken.sort()
-            for (s1, e1), (s2, e2) in zip(taken, taken[1:]):
-                if s2 - e1 - 1 < letter_gap:
-                    ok = False
-            if ok:
+            if all(s2 - e1 - 1 >= max(1, letter_gap) for (_, e1), (s2, _) in zip(taken, taken[1:])):
                 return placements, spans
         glyphs, gaps = self.layout(line, line.new, letter_gap, space_gap, punct_gap)
         first, last = line.runs[0][1], line.runs[-1][2]
         width = sum(g.width for g in glyphs) + sum(gaps)
-        if line.align == "left":
+        align = line.settings.get("align", "center")
+        if align == "left":
             start = first
-        elif line.align == "right":
+        elif align == "right":
             start = last - width + 1
         else:
             start = int(round((first + last) / 2 - (width - 1) / 2))
+        start += nudge
         placements, x = [], start
         for g, gap in zip(glyphs, gaps + [0]):
             placements.append((g, x, True))
             x += g.width + gap
         return placements, [(min(first, start) - 1, max(last, start + width - 1) + 1)]
 
-    def groups(self):
+    def touching_groups(self):
         """Lines whose faint edges touch are changed together, as one block."""
         groups = []
         for line in self.lines:
@@ -825,9 +1043,9 @@ class Editor:
 
     def apply(self, out, shapes=None):
         boxes = []
-        for group in self.groups():
-            edited = [ln for ln in group if ln.new is not None]
-            if not edited:
+        self.placed = {}
+        for group in self.touching_groups():
+            if not any(ln.new is not None for ln in group):
                 continue
             if shapes is not None:
                 if len(group) > 1:
@@ -852,13 +1070,19 @@ class Editor:
         for g, x, is_new in placements:
             if is_new:
                 self.stamp(line, out, g, x)
-                self.used.append({"line": line.number, "char": g.char, "method": g.method, **g.source})
+                self.used.append(self._record(line, g))
+        self.placed[line] = placements
         return boxes
+
+    def _record(self, line, g):
+        item = {"line": line.number, "char": g.char, "method": g.method, **g.source}
+        if g.method == "ad":
+            item["checked_against_copies"] = g.verified
+        return item
 
     def draw_block(self, group, out):
         """Clear the block of touching lines, then draw every glyph of every line again."""
-        backgrounds = {ln.background for ln in group}
-        if len(backgrounds) > 1:
+        if len({ln.background for ln in group}) > 1:
             raise EditRefused(f"Lines {', '.join(str(ln.number) for ln in group)} touch and have different backgrounds.")
         plans = {}
         x0 = min(ln.box[0] for ln in group) - 1
@@ -873,7 +1097,6 @@ class Editor:
                 x1 = max([x1] + [e for _, e in spans])
         top = min(ln.top for ln in group)
         bottom = max(ln.bottom for ln in group)
-        box = (x0, top, x1, bottom)
         if x0 < 0 or x1 >= self.ad.width:
             raise FitProblem(f"Line {group[0].number}: the new text does not fit inside the ad.")
         for y in range(top, bottom + 1):
@@ -890,8 +1113,10 @@ class Editor:
             for g, x, is_new in plans[ln]:
                 self.stamp(ln, out, g, x)
                 if is_new:
-                    self.used.append({"line": ln.number, "char": g.char, "method": g.method, **g.source})
-        return box
+                    self.used.append(self._record(ln, g))
+            if ln.new is not None:
+                self.placed[ln] = plans[ln]
+        return (x0, top, x1, bottom)
 
     def _check_clear(self, line, box):
         """Refuse when the area to repaint holds anything but this line's text and background."""
@@ -910,25 +1135,50 @@ class Editor:
                         "ad's source file.")
 
     def stamp(self, line, out, g, x):
-        top = line.baseline + g.descent - g.height + 1
+        top = line.baseline + g.descent - g.height + 1 + line.settings.get("nudge_y", 0)
         for gy, row in enumerate(g.cov):
             for gx, c in enumerate(row):
                 if c <= 0:
                     continue
                 px, py = x + gx, top + gy
                 if not (line.top <= py <= line.bottom):
-                    raise FitProblem(f"Line {line.number}: a character of the new text is taller than the line.")
+                    raise FitProblem(f"Line {line.number}: a character of the new text does not fit in the line's height.")
                 current = line.coverage_of(out.get(px, py))
                 if c <= current:
                     continue
-                if g.pixels is not None and g.method in ("ad", "turned") and self._same_colors(line, g):
+                if g.pixels is not None and g.method in ("ad", "turned") and g.line.same_colors(line):
                     out.px[px, py] = g.pixels[gy][gx]
                 else:
                     out.px[px, py] = tuple(int(round(b + c * s)) for b, s in zip(line.background, line.span))
 
-    def _same_colors(self, line, g):
-        source = self.lines[g.source["line"] - 1]
-        return line.same_colors(source)
+    # ---- step 7: read the new text back
+    def read_back(self, edited):
+        """Cut each edited line of the saved ad again, with its new text, and check every glyph's place.
+
+        This proves that the new text can be read as the intended characters: words
+        are apart, letters do not run together, and each glyph is where it was put.
+        """
+        ad = Ad(edited)
+        results = []
+        for line, placements in sorted(self.placed.items(), key=lambda item: item[0].number):
+            xs = [x for _, x, _ in placements] + [x + g.width - 1 for g, x, _ in placements]
+            box = [min(min(xs), line.strong[0]), line.strong[1], max(max(xs), line.strong[2]), line.strong[3]]
+            others = [ln.given_box for ln in self.lines if ln is not line]
+            again = Line(ad, line.index, {"box": [max(0, box[0]), box[1], min(ad.width - 1, box[2]), box[3]], "text": line.new})
+            again.settings = line.settings
+            try:
+                again.grow(others)
+                again.prepare([ln for ln in self.lines if ln is not line])
+                again.segment()
+            except AdProblem as problem:
+                raise EditRefused(f"Line {line.number}: I could not read the new text back ({problem}). Nothing was delivered.")
+            for (g, x, _), (char, s, e) in zip(placements, again.runs):
+                if char != g.char or abs(s - x) > 1 or abs(e - (x + g.width - 1)) > 1:
+                    raise EditRefused(
+                        f"Line {line.number}: when I read the new text back, the {g.char!r} was not where I put "
+                        "it, so letters may run together. Try more letter spacing. Nothing was delivered.")
+            results.append({"line": line.number, "text": line.new, "glyphs_read_back": len(again.runs)})
+        return results
 
 
 # ---------------------------------------------------------------- shapes from an edited image
@@ -1118,10 +1368,12 @@ def load_edits(path):
         raise InputProblem("The edits file is not valid JSON.")
     if not isinstance(spec, dict):
         raise InputProblem("The edits file must be a JSON object.")
-    allowed = {"requested_by", "lines", "note"}
+    allowed = {"requested_by", "lines", "note", "substitute_font"}
     extra = set(spec) - allowed
     if extra:
         raise InputProblem(f"The edits file has fields I do not know: {', '.join(sorted(extra))}.")
+    if "substitute_font" in spec and (not isinstance(spec["substitute_font"], str) or not spec["substitute_font"].strip()):
+        raise InputProblem("substitute_font must be the file name of a font, for example Copse-Regular.ttf.")
     if not isinstance(spec.get("requested_by"), str) or not spec["requested_by"].strip():
         raise InputProblem("The edits file must say who asked for the change (requested_by).")
     lines = spec.get("lines")
@@ -1131,7 +1383,7 @@ def load_edits(path):
     for n, line in enumerate(lines, 1):
         if not isinstance(line, dict):
             raise InputProblem(f"Line {n} of the edits file must be an object.")
-        extra = set(line) - {"box", "text", "new", "align"}
+        extra = set(line) - {"box", "text", "new", "align"} - set(SETTINGS) - {"style", "use"}
         if extra:
             raise InputProblem(f"Line {n} of the edits file has fields I do not know: {', '.join(sorted(extra))}.")
         for field in ("text", "new"):
@@ -1147,6 +1399,18 @@ def load_edits(path):
                 raise InputProblem(f"Line {n}: {field} has characters I cannot draw: {''.join(bad)}")
         if line.get("align", "center") not in ("left", "center", "right"):
             raise InputProblem(f"Line {n}: align must be left, center, or right.")
+        for name, (low, high) in SETTINGS.items():
+            if name in line:
+                value = line[name]
+                if not isinstance(value, int) or isinstance(value, bool) or not low <= value <= high:
+                    raise InputProblem(f"Line {n}: {name} must be a whole number from {low} to {high}.")
+        if "style" in line and (not isinstance(line["style"], str) or not line["style"].strip() or len(line["style"]) > 20):
+            raise InputProblem(f"Line {n}: style must be a short label, for example \"A\".")
+        if "use" in line:
+            use = line["use"]
+            if (not isinstance(use, dict) or not all(isinstance(k, str) and len(k) == 1 for k in use)
+                    or not all(isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= len(lines) for v in use.values())):
+                raise InputProblem(f"Line {n}: use must map one character to a line number, for example {{\"6\": 3}}.")
         if "new" in line and line["new"] != line["text"]:
             changes += 1
         elif "new" in line:
@@ -1186,6 +1450,7 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
     if outside != 0:
         os.remove(out_path)
         raise AdProblem(f"{outside} pixels outside the edited boxes changed. Nothing was delivered.")
+    read_back = editor.read_back(saved_copy)
     inside = pixels_changed(image, saved_copy)
     size = os.path.getsize(out_path)
     preview = os.path.join(out_dir, f"{stem}-before-after.png")
@@ -1198,7 +1463,7 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
             "so that no other pixel changes. Ask whether the publisher accepts this size.")
     if facts.get("converted_to"):
         result_warnings.append(f"The ad was in {facts['mode']} mode; the edited ad is in {facts['converted_to']} mode.")
-    fonts = editor._font_scores
+    fonts = {f"style {style} {kind}": scores for (style, kind), scores in editor._font_scores.items()}
     manifest = {
         "tool": TOOL,
         "renderer_version": build_ads.RENDERER_VERSION,
@@ -1207,9 +1472,14 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
         "edited": {"file": os.path.basename(out_path), "bytes": size, "sha256": sha256_file(out_path),
                    "pixels": list(saved_copy.size), "mode": saved_copy.mode, "byte_limit": limit, "over_limit": over},
         "lines": [
-            {"line": ln.number, "box": list(ln.box), "text": ln.text, "new": ln.new,
-             "background": to_hex(ln.background), "text_color": to_hex(ln.color)}
+            {"line": ln.number, "box": list(ln.box), "text": ln.text, "new": ln.new, "style_group": ln.style,
+             "small_caps": ln.small_caps, "background": to_hex(ln.background), "text_color": to_hex(ln.color),
+             "settings": {k: v for k, v in ln.settings.items() if k in SETTINGS or k in ("align", "style", "use")}}
             for ln in editor.lines],
+        "style_groups": [[ln.number for ln in group] for group in editor.style_groups],
+        "glyphs_checked_against_copies": editor.verified_glyphs,
+        "read_back": read_back,
+        "substitute_font": spec.get("substitute_font"),
         "changed_boxes": [list(b) for b in boxes],
         "pixels_changed_inside_boxes": inside,
         "pixels_changed_outside_boxes": outside,
@@ -1236,6 +1506,8 @@ def edit(ad_path, edits_path, out_dir, limit=DEFAULT_LIMIT, font=None, font_lice
         "over_limit": over,
         "pixels_changed_outside_boxes": outside,
         "glyph_methods": dict(Counter(g["method"] for g in editor.used)),
+        "style_groups": [[ln.number for ln in group] for group in editor.style_groups],
+        "read_back": read_back,
         "warnings": result_warnings,
     }
 

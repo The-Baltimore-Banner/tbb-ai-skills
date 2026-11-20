@@ -1,0 +1,61 @@
+{
+ "requested_by": "A Banner sales representative, for the client (Baltimore Streetcar Museum), 2026-11-17",
+ "lines": [
+  {
+   "box": [
+    106,
+    451,
+    205,
+    461
+   ],
+   "text": "NOON - 7PM",
+   "new": "11 AM - 5PM",
+   "style": "A"
+  },
+  {
+   "box": [
+    109,
+    469,
+    197,
+    479
+   ],
+   "text": "SAT., DEC.",
+   "new": "SAT., NOV.",
+   "style": "A"
+  },
+  {
+   "box": [
+    123,
+    490,
+    183,
+    502
+   ],
+   "text": "6, 13, 20.",
+   "new": "28.",
+   "style": "A"
+  },
+  {
+   "box": [
+    111,
+    511,
+    200,
+    521
+   ],
+   "text": "SUN., DEC.",
+   "new": "SUN., NOV.",
+   "style": "A"
+  },
+  {
+   "box": [
+    124,
+    531,
+    181,
+    543
+   ],
+   "text": "7, 14, 21.",
+   "new": "29.",
+   "style": "A"
+  }
+ ],
+ "note": "style A: all five lines look like the same font (the time line is drawn smaller). Agent's reading on 2026-11-19, for the operator to confirm."
+}

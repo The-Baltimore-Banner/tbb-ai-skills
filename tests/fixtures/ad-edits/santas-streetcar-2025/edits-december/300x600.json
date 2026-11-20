@@ -9,7 +9,9 @@
     461
    ],
    "text": "NOON - 7PM",
-   "new": "10 AM - 7PM"
+   "new": "10 AM - 7PM",
+   "style": "A",
+   "letter_spacing": 1
   },
   {
    "box": [
@@ -18,7 +20,8 @@
     197,
     479
    ],
-   "text": "SAT., DEC."
+   "text": "SAT., DEC.",
+   "style": "A"
   },
   {
    "box": [
@@ -28,7 +31,8 @@
     502
    ],
    "text": "6, 13, 20.",
-   "new": "5, 12, 19."
+   "new": "5, 12, 19.",
+   "style": "A"
   },
   {
    "box": [
@@ -37,7 +41,8 @@
     200,
     521
    ],
-   "text": "SUN., DEC."
+   "text": "SUN., DEC.",
+   "style": "A"
   },
   {
    "box": [
@@ -47,7 +52,9 @@
     543
    ],
    "text": "7, 14, 21.",
-   "new": "6, 13, 20."
+   "new": "6, 13, 20.",
+   "style": "A"
   }
- ]
+ ],
+ "note": "style A: all five lines look like the same font (the time line is drawn smaller). Agent's reading on 2026-11-19, for the operator to confirm. Line 1 letter_spacing +1: the read-back found the 1 and 0 of 10 AM touching."
 }
