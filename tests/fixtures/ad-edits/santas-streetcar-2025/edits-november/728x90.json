@@ -1,0 +1,45 @@
+{
+ "requested_by": "A Banner sales representative, for the client (Baltimore Streetcar Museum), 2026-11-17",
+ "lines": [
+  {
+   "box": [
+    507,
+    30,
+    569,
+    36
+   ],
+   "text": "DECEMBER",
+   "new": "NOVEMBER"
+  },
+  {
+   "box": [
+    507,
+    40,
+    568,
+    46
+   ],
+   "text": "SAT 6, 13, 20.",
+   "new": "SAT 28."
+  },
+  {
+   "box": [
+    507,
+    50,
+    566,
+    56
+   ],
+   "text": "SUN 7, 14, 21.",
+   "new": "SUN 29."
+  },
+  {
+   "box": [
+    507,
+    60,
+    570,
+    66
+   ],
+   "text": "NOON - 7PM",
+   "new": "11 AM - 5PM"
+  }
+ ]
+}

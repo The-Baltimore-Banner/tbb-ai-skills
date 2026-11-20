@@ -1,0 +1,60 @@
+{
+ "requested_by": "A Banner sales representative, for the client (Baltimore Streetcar Museum), 2026-11-17",
+ "lines": [
+  {
+   "box": [
+    106,
+    451,
+    205,
+    461
+   ],
+   "text": "NOON - 7PM",
+   "new": "10 AM - 7PM",
+   "style": "A",
+   "letter_spacing": 1
+  },
+  {
+   "box": [
+    109,
+    469,
+    197,
+    479
+   ],
+   "text": "SAT., DEC.",
+   "style": "A"
+  },
+  {
+   "box": [
+    123,
+    490,
+    183,
+    502
+   ],
+   "text": "6, 13, 20.",
+   "new": "5, 12, 19.",
+   "style": "A"
+  },
+  {
+   "box": [
+    111,
+    511,
+    200,
+    521
+   ],
+   "text": "SUN., DEC.",
+   "style": "A"
+  },
+  {
+   "box": [
+    124,
+    531,
+    181,
+    543
+   ],
+   "text": "7, 14, 21.",
+   "new": "6, 13, 20.",
+   "style": "A"
+  }
+ ],
+ "note": "style A: the script asked whether the smaller time line uses the same font as the date lines. The operator's answer (2026-11-19): probably the same, but hard to tell. Line 1 letter_spacing +1: the read-back found the 1 and 0 of 10 AM touching."
+}

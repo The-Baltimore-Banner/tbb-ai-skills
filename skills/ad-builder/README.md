@@ -3,7 +3,8 @@
 Status: version 1.4.0 (BBA1-4923 and BBA1-4932: images from the advertiser's
 website, SVG logos) is published on ChatGPT and on claude.ai (2026-11-18). Both
 run the same skill files, from `c33953e`. ChatGPT gets them in a plugin, which
-`chatgpt/build_plugin.py` builds.
+`chatgpt/build_plugin.py` builds. Version 1.5.0 (BBA1-5055: change text in a
+finished ad) is waiting to be published.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -16,6 +17,7 @@ Jira: Story BBA1-4629, under the AI Tooling for Sales epic (BBA1-4428).
 - Optional seller-uploaded photo: BBA1-4638
 - Logo border when the logo background differs from the ad: BBA1-4713
 - Logo and photo from the advertiser's website: BBA1-4923
+- Change text in a finished ad: BBA1-5054 (decision), BBA1-5055 (build)
 
 ## Inputs
 
@@ -50,26 +52,109 @@ Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
   the platform and the workspace settings. See "Where it has run". When it
   cannot, the skill tells the seller to save the image and upload it.
 
-## Changing text in an existing ad (planned)
+## Changing text in an existing ad
 
-Decision (BBA1-5054): Ad Builder will change text, such as dates and times, in
-a finished ad that a seller supplies. Decided by the operator, Peter Rasmussen,
-on 2026-11-19, after a request from sales on 2026-11-17. BBA1-5055 builds it.
-Until then, Ad Builder cannot edit an existing ad.
+Since 1.5.0 (BBA1-5055), Ad Builder changes text, such as dates and times, in a
+finished ad that a seller supplies. `scripts/edit_ad_text.py` does it, and
+`reference/edit-text.md` has the steps for the assistant.
 
-- It goes inside Ad Builder, not in a separate plugin. A routing rule at the
-  top of `SKILL.md` will choose between making new ads and editing an ad.
-- The design is deterministic. The seller approves the boxes. The script
-  rebuilds the new text from glyphs of the same ad, with a font as a fallback
-  for a missing glyph. It proves that no pixel outside the boxes changed. The
-  seller approves the result.
-- The edited ad stays lossless PNG, so that proof holds for the delivered file.
-  The script reports the byte size and warns when the file is over the limit.
-- Generative image editing is not part of it now. An image edited elsewhere
-  may later come in through the same checks, if a probe shows that it can reach
-  the ChatGPT sandbox.
-- The test fixtures are in `tests/fixtures/ad-edits/`. The prototype that
-  proved the method is in `prototypes/edit-ad-text/`.
+Decisions (BBA1-5054 and BBA1-5055), by the operator, Peter Rasmussen, on
+2026-11-19, after a request from sales on 2026-11-17:
+
+- It is part of Ad Builder, not a separate plugin. A routing rule at the top of
+  `SKILL.md` chooses between making new ads and editing an ad.
+- The method is deterministic, and it copies letters from the same ad. A
+  character that the ad does not have comes from a turned glyph (6 and 9) or
+  from the bundled font that best re-draws the ad's own letters. Copse was
+  added for this; it is not an ad style.
+- The edited ad stays a lossless PNG, so that the pixel proof holds for the
+  delivered file. The script reports the byte size and warns when the file is
+  over the limit. It does not compress the file to the limit.
+- Only PNG files are edited. JPEG files, photos, and scans are refused: their
+  text is not plain text on a plain background. 16-bit PNG files are refused.
+- The seller's feedback goes into named settings in the edits file, not into
+  the code (the operator's proposal, BBA1-5055 comment 68818).
+
+### How it works
+
+1. `lines` finds the lines of text in a region and numbers them in a preview.
+   The assistant reads the text of each line and writes the edits file.
+2. Each line is checked: plain background around it, and only the background
+   color and one text color inside it. Lines whose faint edges touch are
+   changed together.
+3. Each line is cut into characters. The widest gaps are the word gaps; inside
+   a word, the cuts best fit the expected character widths.
+4. Glyph heights give size classes (capitals, small capitals, digits). Lines
+   that share a character of the same size and shape are one style group. A
+   glyph is taken only from its own style group. When the script cannot tell
+   whether two lines share a font, it asks; the answer is a `style` label.
+5. Self-check: a glyph that looks clearly more like another character than like
+   its own copies stops the edit.
+6. Changed words are rebuilt with the line's own spacing. Unchanged words stay.
+7. The PNG is saved under a temporary name and read back from disk. The script
+   proves that no pixel outside the changed boxes differs and that the size is
+   the same. The mode is the same too, except for a palette or grayscale PNG,
+   which comes back as RGBA, with a warning. The read-back cuts the new text
+   again: each glyph must be where it was put and have the shape that was
+   placed. It does not prove that the labels in the edits file are right; the
+   seller's zoomed approval checks that. Only then do the edited ad, the
+   before-and-after image, and the manifest appear in the output folder. A
+   refusal leaves no file, and removes the files of an earlier run for that ad.
+
+### Defaults, and what they were tested on
+
+The defaults were set on the five Santa's Streetcar 2025 ads (one campaign, one
+font, one background). They are not general truths.
+
+| Setting | Value | Why |
+|---|---|---|
+| `BACKGROUND_TOLERANCE` | 20 | The 320x50 ad was resized with sharpening: its background varies by up to 14, and a dark halo is up to 19 from the background. |
+| `INK_THRESHOLD` | 40 | A pixel this far from the background is ink. |
+| `MIX_TOLERANCE`, `MIX_OUTLIER_SHARE` | 40, 3% | A line with more off-mix pixels holds a picture or a second color. |
+| `EMPTY_COLUMN` | 0.06 | A column with less coverage is a gap between glyphs. |
+| `MISLABEL_MARGIN` | 0.8 | At 10 to 12 pixels, D and E measure almost as close as two copies of D, so the self-check needs clear evidence. |
+| Size classes | 1 pixel | Anti-aliasing makes the same glyph 1 pixel taller in one line than in another. |
+| Cut weights in `align_word` | 0.6, 0.15, 1.5 | Chosen by hand. |
+| `READ_BACK_TOLERANCE` | 0.2 | Letters and digits: correct placements measure at most 0.08 on the fixtures and 0.039 on the generated set; a different shape measures 0.2 or more. Punctuation gets only the position check. This was changed after a run of the generated set, where periods with 3 to 7 pixels of ink measured up to 0.33; so for this one check, the generated set is no longer held out. |
+
+`tests/test_edit_ad_text_generated.py` is a test set that these defaults were
+not tuned on: an ad drawn with each of the 9 bundled fonts, at 16 and 26 pixels,
+light on dark and dark on light (36 ads). Result on 2026-11-19, before any change
+to the defaults:
+
+- 32 of 36 ads were made, each with 0 pixels changed outside its boxes.
+- 2 asked the style question (Source Serif Bold at 26 pixels), as designed.
+- 2 were refused by the self-check, wrongly (Source Serif at 26 pixels: a C
+  measured too close to an O).
+- 1,240 of 1,292 characters were cut within 1 pixel of their true place (96%).
+- The missing "5" was drawn in the ad's own font in 32 of 32 ads. This
+  overstates real use: in these ads the font is always one of the bundled
+  fonts. In a real ad it usually is not.
+- These ads are clean. Real ads are often resized and sharpened.
+
+The operator's orange concert poster (a JPEG photo of a printed poster) was a
+second held-out test. The script refuses it. A diagnostic run with the checks
+relaxed showed that 6 of 14 characters would come from bundled fonts, with a
+poor font match and flat ink.
+
+### Results on the fixtures
+
+`tests/fixtures/ad-edits/santas-streetcar-2025/` has the five ads, `SOURCE.md`,
+and the December and November edits files.
+
+| Size | December | November |
+|---|---|---|
+| 970x250 | made | made |
+| 300x600 | made (`style` label; letter spacing +1 on the time line) | made (`style` label) |
+| 728x90 | made | made |
+| 300x250 | refused by the self-check (7-pixel digits) | refused by the self-check |
+| 320x50 | refused: the letters run together | refused |
+
+The operator approved the December and November outputs on 2026-11-19 ("the
+outputs look good"). For 300x600, the operator's answer to the style question
+was "probably the same font, but hard to tell".
+
+`prototypes/edit-ad-text/` has the BBA1-5054 prototype that proved the method.
 
 ## Output
 
@@ -229,6 +314,23 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   Microsoft 365 connector and a Microsoft admin has granted consent. Without it,
   the skill writes copy from what the seller and the advertiser's website give.
 - **The ads are static images.** Animated ads and HTML5 ads are not in scope.
+- **Text edits need plain text on a plain background, in a PNG.** The script
+  refuses text on a photo, a gradient, or a pattern, and refuses JPEG files,
+  photos, and scans (operator decision, 2026-11-19). Then a person changes the
+  ad's source file.
+- **Very small text cannot be edited.** At 5 to 7 pixels, letters run together
+  or cannot be told apart. The 320x50 and 300x250 Santa's Streetcar ads are
+  refused for this reason.
+- **The self-check does not catch every wrong label.** It catches a clear
+  mislabel, such as a C labeled E. It does not reliably catch two small digits
+  in the wrong order (for example "41" for "14"): on these ads such a swap
+  measures like a correct label. The seller's zoomed approval is the guard.
+- **A missing character comes from a substitute font.** It can look heavier or
+  lighter than the ad's own letters. The manifest names each one, and the
+  assistant tells the seller.
+- **No generative editing.** 1.5.0 does not take shapes from an image edited by
+  an image generator. The ChatGPT probe (BBA1-5055 comment 68817) showed that
+  this is possible on ChatGPT only, as a source of letter shapes.
 
 ## Open questions
 
