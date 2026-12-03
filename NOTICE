@@ -1,0 +1,52 @@
+tbb-ai-skills
+Copyright 2026 The Baltimore Banner
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE),
+except for the files listed below.
+
+------------------------------------------------------------------------------
+Bundled fonts: SIL Open Font License 1.1
+------------------------------------------------------------------------------
+
+The font files in skills/ad-builder/assets/fonts/ are not covered by the
+Apache License. Each one is distributed, unmodified, under the SIL Open Font
+License, Version 1.1. Its license text is next to it:
+
+  Liberation Sans    LiberationSans-*.ttf   OFL-LiberationSans.txt
+  Source Serif 4     SourceSerif4-*.ttf     OFL-SourceSerif4.txt
+  Zilla Slab         ZillaSlab-*.ttf        OFL-ZillaSlab.txt
+  Oswald             Oswald-*.ttf           OFL-Oswald.txt
+  Copse              Copse-Regular.ttf      OFL-Copse.txt
+
+Source Serif has the Reserved Font Name "Source". A modified version of it
+must use a different name.
+
+------------------------------------------------------------------------------
+Third-party advertisement images: not licensed
+------------------------------------------------------------------------------
+
+The following files are, or are made from, display ads that the Baltimore
+Streetcar Museum ran on The Baltimore Banner in 2025. They contain the
+museum's name, logo, and photography. They are included only as test
+fixtures and as evidence for a design decision. They are NOT licensed under
+the Apache License or under any other license, and no rights in them are
+granted. Do not reuse them for any other purpose.
+
+  tests/fixtures/ad-edits/santas-streetcar-2025/*.png
+  prototypes/edit-ad-text/970x250-december-approved.png
+  prototypes/edit-ad-text/970x250-december-before-after-5x.png
+
+The edit files (*.json) and SOURCE.md in that fixture folder describe those
+ads, and the same restriction applies to the ad text that they quote.
+
+The fixture folder and the prototype README each repeat this notice, so that
+a copy of either folder carries it.
+
+------------------------------------------------------------------------------
+Trademarks
+------------------------------------------------------------------------------
+
+The Apache License does not grant permission to use the names, logos, or
+trademarks of The Baltimore Banner (see section 6 of the License). If you
+publish a modified version of a skill, remove our name from it (see "Use it
+for your own publication" in README.md).
