@@ -121,16 +121,25 @@ the dates in this ad to December 5, 12, and 19."
 The skill uses our name and our ad specification. Before you give it to your
 team, change these files:
 
-- `skills/ad-builder/SKILL.md`: the instructions to the assistant. Replace "The
-  Baltimore Banner" and "The Banner" with your name.
+- **Our name.** Search `skills/ad-builder/` for "Banner", and replace "The
+  Baltimore Banner" and "The Banner" with your name. The name is in the
+  instructions (`SKILL.md`, `reference/edit-text.md`,
+  `reference/request-format.md`) and in messages that sellers see
+  (`scripts/build_ads.py`, `scripts/edit_ad_text.py`). The font license value
+  `banner` ("we hold a license for this font") is a code, not a display name.
+  If you rename it, change it in the scripts, the reference files, and the
+  tests together.
 - `skills/ad-builder/reference/sizes.json`: the ad sizes, the byte limit, and
   the layout of each size. The script reads all of its sizes and limits from
   this file.
 - `skills/ad-builder/chatgpt/build_plugin.py`: the plugin name, description,
-  developer name, and brand color that ChatGPT shows.
+  developer name, and brand color that ChatGPT shows. If you change
+  `PLUGIN_NAME`, also change the expected name in
+  `tests/test_chatgpt_package.py`.
 - `skills/ad-builder/chatgpt/assets/`: the plugin icons.
 
-Then run the tests (see "Run the tests" below).
+Then run the tests (see "Run the tests" below). Some tests check our sizes and
+our wording, so update them to match your changes.
 
 The skill can also search articles in SharePoint through the Microsoft 365
 connector, to help write copy. This is optional. Without the connector, the
