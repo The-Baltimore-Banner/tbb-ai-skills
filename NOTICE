@@ -39,6 +39,9 @@ granted. Do not reuse them for any other purpose.
 The edit files (*.json) and SOURCE.md in that fixture folder describe those
 ads, and the same restriction applies to the ad text that they quote.
 
+The fixture folder and the prototype README each repeat this notice, so that
+a copy of either folder carries it.
+
 ------------------------------------------------------------------------------
 Trademarks
 ------------------------------------------------------------------------------

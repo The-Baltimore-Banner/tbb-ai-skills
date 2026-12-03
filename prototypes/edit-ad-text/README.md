@@ -3,6 +3,12 @@
 This folder is evidence for the BBA1-5054 decision. It is not part of the skill,
 and the plugin packages do not include it. BBA1-5055 builds the real feature.
 
+**Not licensed.** The two PNG files in this folder are made from the Baltimore
+Streetcar Museum's ads in `tests/fixtures/ad-edits/santas-streetcar-2025/`.
+Like those ads, they are not covered by the Apache License 2.0 or by any other
+license, and no rights in them are granted. See [`/NOTICE`](../../NOTICE).
+The script `prototype_970_december.py` is under the Apache License.
+
 ## Files
 
 - `prototype_970_december.py` makes the December edit on the 970x250 fixture.
