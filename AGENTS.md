@@ -62,7 +62,12 @@ Do not wander the repository without a reason.
 - Do not create a redundant local `SESSION.md` unless repo-local execution needs one.
 - Keep edits scoped to this repo unless the assigned session explicitly allows broader edits.
 - Prefer worktrees over primary checkouts for new implementation branches.
-- Use branch names in the form `<type-of-work>/bba1-<jira-number>-<short-description>` when the work maps to Jira.
+- In a private repo, use branch names in the form `<type-of-work>/bba1-<jira-number>-<short-description>` when the work maps to Jira. A public repo (GitHub visibility `PUBLIC`) has a different rule, and this repo is public:
+  - Name a branch for what it does, for example `docs/public-repo-branch-names`.
+  - Do not put a Jira key in a branch name, a commit message, a PR title, or a PR body.
+  - Do not add an `Agent:` line to a PR.
+  - Link the PR from its Jira ticket with a remote link. The trace to Jira then stays on the private side.
+  - Readers outside the Banner cannot open our Jira, so a key or an agent name tells them nothing.
 - Return implementation and verification evidence to the primary integrator.
 
 ## Operating Rules
