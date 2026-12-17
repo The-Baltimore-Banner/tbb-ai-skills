@@ -64,7 +64,7 @@ A logo or a photo that the assistant got from the advertiser's own website:
   "path": "/path/to/the/saved/logo.png",
   "source": "found",
   "url": "https://www.example.com/images/logo.png",
-  "rights": "advertiser_site"
+  "rights": "advertiser_approved"
 }
 ```
 
