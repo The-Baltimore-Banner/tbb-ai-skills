@@ -46,11 +46,13 @@ Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
 - The assistant uses only websites that the advertiser runs: its main
   website, the websites of its locations, events, and brands, the website that
   its web address goes to (for example a hotel's page on the website of its
-  parent company), and the server those pages get their images from. It does
-  not use image search results, social media, news sites, stock photo sites,
-  or other sites.
+  parent company), and an image file that one of those pages shows, also on
+  another server. A search result or a similar web address alone does not
+  show that the advertiser runs a site; when the assistant is not sure, it asks
+  the seller. It does not use image search results, social media, news sites,
+  stock photo sites, or other sites.
 - When a page is blocked, the assistant looks for the logo on the advertiser's
-  other websites. It does not try to get past a block, for example with a
+  other websites, at most three. It does not try to get past a block, for example with a
   changed user agent, a proxy, an archive copy, or a screenshot. (1.5.1: an
   earlier text made the assistant stop at the first blocked page, and read
   "own website" so narrowly that it skipped the advertiser's event and location

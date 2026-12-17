@@ -34,7 +34,8 @@ def test_every_website_that_the_advertiser_runs_counts():
     assert "Use only a website that the advertiser runs" in section
     assert "a website of a location, an event, or a brand of the advertiser" in section
     assert "the website that the advertiser's web address goes to" in section
-    assert "the server that one of these pages gets its images from" in section
+    assert "an image file that one of these pages shows, also when the file is on another server" in section
+    assert "Do not take other files from that server." in section
 
 
 def test_a_blocked_page_sends_the_agent_to_the_other_websites():
@@ -43,6 +44,7 @@ def test_a_blocked_page_sends_the_agent_to_the_other_websites():
     assert "A blocked page does not stop this step." in section
     assert "You can use a web search to find the websites that the advertiser runs." in section
     assert "Take images only from those websites, not from the search results." in section
+    assert "Try at most three websites." in section
 
 
 def test_the_limits_stay():
@@ -53,6 +55,12 @@ def test_the_limits_stay():
         'approved its use?"' in section
     )
     assert "If the seller is not sure, do not use the image." in section
+    assert "the seller confirms each image" in section
+    # A lead is not proof that the advertiser runs a website.
+    assert (
+        "A search result, a link, or a similar web address alone does not show that "
+        "the advertiser runs a website. If you are not sure, ask the seller." in section
+    )
     # Sources that are never allowed.
     assert (
         "Do not use image search results, social media, news sites, stock photo "
@@ -65,6 +73,6 @@ def test_the_limits_stay():
     assert "do not use a proxy or a copy from an archive or a cache" in section
     assert "do not take a screenshot" in section.lower()
     # The plain-words fallback stays.
-    assert "Save it from <web address> and upload it here." in section
+    assert "but I cannot save it into this chat. Save it from there and upload it here." in section
     # A truthful message when no page with the logo opened at all.
     assert "I cannot open the advertiser's website from this chat." in section

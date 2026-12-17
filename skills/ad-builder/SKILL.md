@@ -83,9 +83,10 @@ Tell the seller that they can upload one. Do not ask again if they say no.
 The seller can ask you to get the logo, a photo, or both from the advertiser's
 website. The operator decided this on 2026-11-12 (BBA1-4923).
 
-We get images only from an advertiser that approved this use. So a download
-from a website that the advertiser runs is a normal step. Do not refuse it, and
-do not stop at the first page that does not work.
+The Banner gets images only from an advertiser that approved this use, and the
+seller confirms each image (see the question below). So a download from a
+website that the advertiser runs is a normal step. Do not refuse it, and do not
+stop at the first page that does not work.
 
 - Use only a website that the advertiser runs. This includes:
   - the advertiser's main website;
@@ -93,9 +94,12 @@ do not stop at the first page that does not work.
     example one that the main website links to;
   - the website that the advertiser's web address goes to, for example the
     page of a hotel on the website of its parent company;
-  - the server that one of these pages gets its images from.
+  - an image file that one of these pages shows, also when the file is on
+    another server. Do not take other files from that server.
 - You can use a web search to find the websites that the advertiser runs.
   Take images only from those websites, not from the search results.
+- A search result, a link, or a similar web address alone does not show that
+  the advertiser runs a website. If you are not sure, ask the seller.
 - Do not use image search results, social media, news sites, stock photo
   sites, or a website that the advertiser does not run.
 - Get the image file itself, in the form that the website serves it. Do not
@@ -116,14 +120,15 @@ To get the image into your workspace:
 2. If a page is blocked or refused, for example with "403" or "not allowed",
    look for the logo on the other websites that the advertiser runs (see the
    list above), for example the main website of the brand, or a website of
-   the location or the event. A blocked page does not stop this step.
+   the location or the event. A blocked page does not stop this step. Try
+   at most three websites.
 3. Write `"source": "found"`, the web address of the image file in `url`, and
    the seller's answer in `rights`. See `reference/request-format.md`.
 4. If you cannot save an image file into the workspace from any website that
    the advertiser runs, tell the seller in plain words. This includes a
-   download of the image file that is blocked or refused. Say: "I can see the
-   image on the website, but I cannot save it into this chat. Save it from
-   <web address> and upload it here." If you could not open any page with the
+   download of the image file that is blocked or refused. Say: "I found the
+   image at <web address>, but I cannot save it into this chat. Save it from
+   there and upload it here." If you could not open any page with the
    logo, say: "I cannot open the advertiser's website from this chat. Save the
    logo from <web address of the website> and upload it here."
 
