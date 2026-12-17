@@ -1340,7 +1340,7 @@ def test_found_logo_url_goes_into_provenance_and_manifest(tmp_path):
         "source": "found",
         "detail": "from the web",
         "url": url,
-        "rights": "the seller confirmed that the image is from the advertiser's own website",
+        "rights": "the image is from a website that the advertiser runs",
     }
     manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
     assert manifest["provenance"]["logo"]["url"] == url
@@ -1477,7 +1477,7 @@ def test_found_photo_from_the_advertisers_website_works(tmp_path):
         "source": "found",
         "detail": "from the web",
         "url": url,
-        "rights": "the seller confirmed that the advertiser approved its use",
+        "rights": "the seller said that the advertiser approved its use",
     }
     assert any(f.get("photo") == "shown" for f in result["files"])
     manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
@@ -1579,7 +1579,7 @@ def test_svg_logo_records_svg_and_the_drawn_size(tmp_path):
     result = build_ads.build(req, str(tmp_path / "out"))
     assert result["provenance"]["logo"] == {
         "source": "found", "detail": "from the web", "url": url, "format": "SVG", "rasterized_pixels": [1200, 400],
-        "rights": "the seller confirmed that the image is from the advertiser's own website",
+        "rights": "the image is from a website that the advertiser runs",
     }
     manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))
     assert manifest["logo"]["format"] == "SVG"

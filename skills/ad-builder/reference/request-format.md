@@ -41,12 +41,12 @@ fields that are not listed here.
 | `logo` | no | The logo file. Use `null` when there is no file. |
 | `logo.path` | yes, with `logo` | The path to the file in the workspace. PNG, JPG, WebP, GIF (still), BMP, and TIFF work. AVIF works when the workspace's Pillow can read it; if it cannot, the script says so by name. SVG and SVGZ work for the logo (see "An SVG logo"). PDF and EPS do not work. |
 | `logo.url` | yes, when `logo.source` is `found` | The web address of the image file that the assistant got, for example `https://www.example.com/images/logo.png`. It must start with `http://` or `https://`. It goes into the provenance and the manifest. It is optional for a `supplied` logo. |
-| `logo.rights` | yes, when `logo.source` is `found` | The seller's answer on the right to use the image: `advertiser_site` (it is from the advertiser's own website) or `advertiser_approved` (the advertiser approved its use). It goes into the provenance. |
+| `logo.rights` | yes, when `logo.source` is `found` | The right to use the image, which the assistant sets: `advertiser_site` (it is from a website that the advertiser runs) or `advertiser_approved` (the seller said that the advertiser approved its use). It goes into the provenance. |
 | `photo` | no | One photo, for example a product, a storefront, or an event. Omit it or use `null` when there is no photo. |
 | `photo.path` | yes, with `photo` | The path to the file in the workspace. The same file types work as for the logo, except SVG. |
 | `photo.source` | yes, with `photo` | `supplied` (the seller uploaded it) or `found` (the assistant got it from the advertiser's own website). The script does not accept a photo made by AI. |
 | `photo.url` | yes, when `photo.source` is `found` | The web address of the image file. It goes into the provenance and the manifest. It is optional for a `supplied` photo. |
-| `photo.rights` | yes, when `photo.source` is `found` | The seller's answer, as for `logo.rights`. |
+| `photo.rights` | yes, when `photo.source` is `found` | As for `logo.rights`. |
 | `photo.focus` | no | The part of the photo to keep when the script crops it: `center` (the default), `left`, `right`, `top`, `bottom`, `top-left`, `top-right`, `bottom-left`, or `bottom-right`. |
 | `font` | no | A built-in style or an uploaded font. Omit it or use `null` for the default, Liberation Sans. See "The font". |
 | `copy.headline` | yes | The main message. |

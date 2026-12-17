@@ -67,12 +67,13 @@ DEFAULT_STYLE = "sans"
 # Fonts that only edit_ad_text.py uses, to draw a character that an ad lacks (BBA1-5055).
 # They are not ad styles. Each maps to its license file.
 SUBSTITUTE_FONTS = {"Copse-Regular.ttf": "OFL-Copse.txt"}
-# The seller's answer when asked about the right to use an image that the assistant
-# got from the web (BBA1-4923). The operator decided on 2026-11-12 that the assistant
-# may use a logo or a photo from the advertiser's own website when the seller confirms.
+# The right to use an image that the assistant got from the web (BBA1-4923). The
+# operator decided on 2026-11-12 that the assistant may use a logo or a photo from the
+# advertiser's own website. Since 1.5.1 the assistant sets this value itself, without
+# asking the seller, and tells the seller where each image came from.
 IMAGE_RIGHTS = {
-    "advertiser_site": "the seller confirmed that the image is from the advertiser's own website",
-    "advertiser_approved": "the seller confirmed that the advertiser approved its use",
+    "advertiser_site": "the image is from a website that the advertiser runs",
+    "advertiser_approved": "the seller said that the advertiser approved its use",
 }
 
 # The seller's answer when asked about the license of an uploaded font.
@@ -229,12 +230,12 @@ def _source(obj, field, allowed=SOURCES, detail_for_found=True):
 
 
 def _image_rights(obj, field, source):
-    """The seller's answer on the right to use an image. Required when the assistant found it."""
+    """The right to use an image. Required when the assistant found it."""
     rights = obj.get("rights")
     if rights is None:
         if source == "found":
             raise InputProblem(
-                f"The {field} came from the web, so the seller must confirm that it is from the "
+                f"The {field} came from the web, so rights must say that it is from the "
                 f"advertiser's own website, or that the advertiser approved it. Set rights to one of: "
                 f"{', '.join(IMAGE_RIGHTS)}."
             )

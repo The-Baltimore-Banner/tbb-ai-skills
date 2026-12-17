@@ -51,18 +51,15 @@ def test_a_blocked_page_sends_the_agent_to_the_other_websites():
 
 def test_the_limits_stay():
     section = _section("Images from the advertiser's website")
-    # The rights question gates every found image.
-    assert (
-        '"Is this image from the advertiser\'s own website, or has the advertiser '
-        'approved its use?"' in section
-    )
-    assert "If the seller is not sure, do not use the image." in section
-    assert "the seller confirms each image" in section
+    # The agent decides and informs; it does not ask the seller.
+    assert "do not ask the seller about it." in section
+    assert "Set `rights` yourself." in section
+    assert "Do not ask the seller. Tell them in one short line where each image came from" in section
+    # No question to the seller before the download steps.
+    assert "?" not in section.split("To get the image into your workspace:")[0]
     # A lead is not proof that the advertiser runs a website.
-    assert (
-        "A search result, a link, or a similar web address alone does not show that "
-        "the advertiser runs a website. If you are not sure, ask the seller." in section
-    )
+    assert "A search result or a similar web address alone is not enough." in section
+    assert "Skip a website that you are not sure about." in section
     # Sources that are never allowed.
     assert (
         "Do not use image search results, social media, news sites, stock photo "

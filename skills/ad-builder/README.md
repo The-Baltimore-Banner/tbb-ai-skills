@@ -57,8 +57,10 @@ Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
   earlier text made the assistant stop at the first blocked page, and read
   "own website" so narrowly that it skipped the advertiser's event and location
   websites.)
-- The request records the web address of each image (`url`) and the seller's
-  answer (`rights`). The script refuses a found image without them. Both go
+- The request records the web address of each image (`url`) and the right to
+  use it (`rights`). Since 1.5.1 the assistant sets `rights` itself and does
+  not ask the seller. It tells the seller in one short line where each image
+  came from. The operator decided this on 2026-12-17. The script refuses a found image without them. Both go
   into `provenance` in the output and into `manifest.json`.
 - The script never makes or edits an image. The assistant gives it the file as
   the website serves it.
@@ -300,7 +302,7 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   the ChatGPT download tool and the sandbox network refuse every web address
   (probe of 2026-11-18). So the assistant finds the image on the advertiser's
   website and gives the seller its address, and the seller saves it and uploads
-  it. The rights question and the `url` still apply. Nothing in the OpenAI
+  it. The `rights` value and the `url` still apply. Nothing in the OpenAI
   documentation that we found names an admin setting that allows downloads
   into the sandbox. If an admin setting turns this on later, the skill already
   tells the assistant how to use a downloaded file.
