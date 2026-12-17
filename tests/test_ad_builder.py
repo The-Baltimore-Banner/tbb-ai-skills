@@ -844,7 +844,7 @@ def test_missing_photo_file(tmp_path):
     "photo,phrase",
     [
         ({"path": "p.jpg", "source": "found", "detail": "https://example.com/p.jpg"}, "address of the image file"),
-        ({"path": "p.jpg", "source": "found", "url": "https://example.com/p.jpg"}, "must confirm"),
+        ({"path": "p.jpg", "source": "found", "url": "https://example.com/p.jpg"}, "rights must say"),
         ({"path": "p.jpg", "source": "found", "url": "https://example.com/p.jpg", "rights": "yes"}, "rights must be one of"),
         ({"path": "p.jpg", "source": "drafted"}, "only a photo that the seller uploads"),
         ({"path": "p.jpg"}, "only a photo that the seller uploads"),
@@ -1477,7 +1477,7 @@ def test_found_photo_from_the_advertisers_website_works(tmp_path):
         "source": "found",
         "detail": "from the web",
         "url": url,
-        "rights": "the seller said that the advertiser approved its use",
+        "rights": "the advertiser approved its use; the seller gets this approval before asking for ads",
     }
     assert any(f.get("photo") == "shown" for f in result["files"])
     manifest = json.load(open(os.path.join(result["folder"], "manifest.json")))

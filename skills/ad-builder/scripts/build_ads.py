@@ -69,11 +69,12 @@ DEFAULT_STYLE = "sans"
 SUBSTITUTE_FONTS = {"Copse-Regular.ttf": "OFL-Copse.txt"}
 # The right to use an image that the assistant got from the web (BBA1-4923). The
 # operator decided on 2026-11-12 that the assistant may use a logo or a photo from the
-# advertiser's own website. Since 1.5.1 the assistant sets this value itself, without
-# asking the seller, and tells the seller where each image came from.
+# advertiser's own website. Since 1.5.1 the seller gets the advertiser's approval before
+# asking for ads, so the assistant sets advertiser_approved without asking, and tells
+# the seller where each image came from. advertiser_site stays valid for old requests.
 IMAGE_RIGHTS = {
     "advertiser_site": "the image is from a website that the advertiser runs",
-    "advertiser_approved": "the seller said that the advertiser approved its use",
+    "advertiser_approved": "the advertiser approved its use; the seller gets this approval before asking for ads",
 }
 
 # The seller's answer when asked about the license of an uploaded font.

@@ -83,10 +83,11 @@ Tell the seller that they can upload one. Do not ask again if they say no.
 The seller can ask you to get the logo, a photo, or both from the advertiser's
 website. The operator decided this on 2026-11-12 (BBA1-4923).
 
-The Banner gets images only from an advertiser that approved this use. So a
-download from a website that the advertiser runs is a normal step. Do not
-refuse it, do not stop at the first page that does not work, and do not ask the
-seller about it.
+The seller gets the advertiser's approval to use its logo and photos before
+they ask you for ads. So assume that the advertiser approved this use, also
+when the seller does not say so. A download from a website that the advertiser
+runs is a normal step. Do not refuse it, do not stop at the first page that
+does not work, and do not ask the seller about it.
 
 - Use only a website that the advertiser runs. This includes:
   - the advertiser's main website;
@@ -111,9 +112,8 @@ seller about it.
   event that the ad is about to a general brand logo. Do not use the site icon
   (favicon) or a social media preview image as the logo.
 
-Set `rights` yourself. Use `advertiser_approved` when the seller said that the
-advertiser approved the use. Otherwise use `advertiser_site`. Do not ask the
-seller. Tell them in one short line where each image came from, for example:
+Set `rights` to `advertiser_approved`. Do not ask the seller about the
+approval. Tell them in one short line where each image came from, for example:
 "I took the logo from christmasatgaylordnational.com, a Gaylord National
 website."
 

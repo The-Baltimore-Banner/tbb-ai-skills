@@ -58,9 +58,11 @@ Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
   "own website" so narrowly that it skipped the advertiser's event and location
   websites.)
 - The request records the web address of each image (`url`) and the right to
-  use it (`rights`). Since 1.5.1 the assistant sets `rights` itself and does
-  not ask the seller. It tells the seller in one short line where each image
-  came from. The operator decided this on 2026-12-17. The script refuses a found image without them. Both go
+  use it (`rights`). Since 1.5.1 the assistant assumes that the seller got the
+  advertiser's approval before asking for ads. It sets `rights` to
+  `advertiser_approved`, does not ask the seller, and tells the seller in one
+  short line where each image came from. The operator decided this on
+  2026-12-17. The script refuses a found image without them. Both go
   into `provenance` in the output and into `manifest.json`.
 - The script never makes or edits an image. The assistant gives it the file as
   the website serves it.

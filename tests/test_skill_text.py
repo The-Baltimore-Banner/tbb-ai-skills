@@ -53,8 +53,10 @@ def test_the_limits_stay():
     section = _section("Images from the advertiser's website")
     # The agent decides and informs; it does not ask the seller.
     assert "do not ask the seller about it." in section
-    assert "Set `rights` yourself." in section
-    assert "Do not ask the seller. Tell them in one short line where each image came from" in section
+    assert "assume that the advertiser approved this use, also when the seller does not say so" in section
+    assert "Set `rights` to `advertiser_approved`." in section
+    assert "Do not ask the seller about the approval." in section
+    assert "Tell them in one short line where each image came from" in section
     # No question to the seller before the download steps.
     assert "?" not in section.split("To get the image into your workspace:")[0]
     # A lead is not proof that the advertiser runs a website.
