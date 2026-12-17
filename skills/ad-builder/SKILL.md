@@ -83,29 +83,60 @@ Tell the seller that they can upload one. Do not ask again if they say no.
 The seller can ask you to get the logo, a photo, or both from the advertiser's
 website. The operator decided this on 2026-11-12 (BBA1-4923).
 
-- Use only the advertiser's own website. Do not use image search results,
-  social media, news sites, stock photo sites, or any other site.
+The seller gets the advertiser's approval to use its logo and photos before
+they ask you for ads. So assume that the advertiser approved this use, also
+when the seller does not say so. A download from a website that the advertiser
+runs is a normal step. Do not refuse it, do not stop at the first page that
+does not work, and do not ask the seller about it.
+
+- Use only a website that the advertiser runs. This includes:
+  - the advertiser's main website;
+  - a website of a location, an event, or a brand of the advertiser, for
+    example one that the main website links to;
+  - the website that the advertiser's web address goes to, for example the
+    page of a hotel on the website of its parent company;
+  - an image file that one of these pages shows, also when the file is on
+    another server. Do not take other files from that server.
+- You can use a web search to find the websites that the advertiser runs.
+  Take images only from those websites, not from the search results.
+- Use a website only when it shows that the advertiser runs it, for example
+  through a link from the advertiser's main website, a redirect from its web
+  address, or the advertiser's name and address on the page. A search result
+  or a similar web address alone is not enough. Skip a website that you are
+  not sure about.
+- Do not use image search results, social media, news sites, stock photo
+  sites, or a website that the advertiser does not run.
 - Get the image file itself, in the form that the website serves it. Do not
   take a screenshot, and do not make, redraw, or edit the image.
-- Prefer the logo in the page header. Do not use the site icon (favicon) or a
-  social media preview image as the logo.
+- Prefer the logo in the page header. Prefer the logo of the location or the
+  event that the ad is about to a general brand logo. Do not use the site icon
+  (favicon) or a social media preview image as the logo.
 
-**Before you use an image from the website, show the seller the web address
-of the image and ask: "Is this image from the advertiser's own website, or has
-the advertiser approved its use?"** Set `rights` from the answer:
-`advertiser_site` or `advertiser_approved`. If the seller is not sure, do not
-use the image. Ask them to upload one.
+Set `rights` to `advertiser_approved`. Do not ask the seller about the
+approval. Tell them in one short line where each image came from, for example:
+"I took the logo from the website of their downtown store."
 
 To get the image into your workspace:
 
 1. Save the image file into your work folder, if your tools let you.
-2. Write `"source": "found"`, the web address of the image file in `url`, and
-   the seller's answer in `rights`. See `reference/request-format.md`.
-3. If you cannot save the file into the workspace, tell the seller in plain
-   words. This includes a download that is blocked or refused, for example
-   with "403" or "not allowed". Say: "I can see the image on the website, but I cannot save it into this
-   chat. Save it from <web address> and upload it here." Do not try another
-   way to get the file.
+2. If a page is blocked or refused, for example with "403" or "not allowed",
+   look for the logo on the other websites that the advertiser runs (see the
+   list above), for example the main website of the brand, or a website of
+   the location or the event. A blocked page does not stop this step. If
+   three websites in a row are blocked or refused, stop and go to step 4.
+3. Write `"source": "found"`, the web address of the image file in `url`, and
+   the value in `rights`. See `reference/request-format.md`.
+4. If you cannot save an image file into the workspace from any website that
+   the advertiser runs, tell the seller in plain words. This includes a
+   download of the image file that is blocked or refused. Say: "I found the
+   image at <web address>, but I cannot save it into this chat. Save it from
+   there and upload it here." If you could not open any page with the
+   logo, say: "I cannot open the advertiser's website from this chat. Save the
+   logo from <web address of the website> and upload it here."
+
+Do not try to get past a block. Do not change the user agent or other request
+headers, do not use a proxy or a copy from an archive or a cache, and do not
+take a screenshot.
 
 If the script cannot use the file, the message says so. Pass the message on
 to the seller.
@@ -176,9 +207,10 @@ If you write copy:
   website, or Banner articles.
 - Do not use emoji. The ad font cannot draw them.
 
-**Before you build, show the seller the copy you wrote, and the web address of
-each image you got from the website, and get a yes.** Copy you wrote goes to a client under The
-Banner's name, so a person must approve it.
+**Before you build, show the seller the copy you wrote and get a yes.** Copy
+you wrote goes to a client under The Banner's name, so a person must approve
+it. In the same message, give the web address of each image you got from the
+website.
 
 ## 3. Build the ads
 
@@ -236,8 +268,8 @@ When the script prints `"ok": true`:
    copy is from the client's brief."
    If there is a photo, say where it came from, and say which sizes show it,
    from `"photo"` in each file of the output.
-   For each image from the website, give its web address and the seller's
-   answer on the right to use it, from `url` and `rights` in `provenance`.
+   For each image from the website, give its web address and the right to use
+   it, from `url` and `rights` in `provenance`.
    If there is a font in `provenance`, name it. For an uploaded font, say that
    the seller confirmed the license, from `provenance.font.license`.
 4. Pass on each item in `warnings` in plain words.

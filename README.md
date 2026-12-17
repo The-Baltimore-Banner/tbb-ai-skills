@@ -13,7 +13,7 @@ newsrooms and publishers can use them, change them, and learn from them.
 
 | Skill | What it does | Version |
 |---|---|---|
-| [Ad Builder](skills/ad-builder/) | Makes a set of display ads from a logo and copy, and changes dates or times in a finished ad. | 1.5.0 |
+| [Ad Builder](skills/ad-builder/) | Makes a set of display ads from a logo and copy, and changes dates or times in a finished ad. | 1.5.1 |
 
 ## Ad Builder
 

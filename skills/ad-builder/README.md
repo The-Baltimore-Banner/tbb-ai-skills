@@ -4,7 +4,9 @@ Status: version 1.4.0 (BBA1-4923 and BBA1-4932: images from the advertiser's
 website, SVG logos) is published on ChatGPT and on claude.ai (2026-11-18). Both
 run the same skill files, from `c33953e`. ChatGPT gets them in a plugin, which
 `chatgpt/build_plugin.py` builds. Version 1.5.0 (BBA1-5055: change text in a
-finished ad) is waiting to be published.
+finished ad) and 1.5.1 (the assistant gets images from all the websites that
+the advertiser runs, and does not stop at a blocked page) are waiting to be
+published.
 
 Ad Builder lets a seller name an advertiser and a message, and get back a
 downloadable set of display ads in our standard sizes.
@@ -41,10 +43,26 @@ advertiser's own website, when the seller confirms that the image is from that
 website or that the advertiser approved its use. Decided by the operator,
 Peter Rasmussen, on 2026-11-12, after a request from sales on 2026-11-11.
 
-- The assistant uses only the advertiser's own website. It does not use image
-  search results or other sites.
-- The request records the web address of each image (`url`) and the seller's
-  answer (`rights`). The script refuses a found image without them. Both go
+- The assistant uses only websites that the advertiser runs: its main
+  website, the websites of its locations, events, and brands, the website that
+  its web address goes to (for example a hotel's page on the website of its
+  parent company), and an image file that one of those pages shows, also on
+  another server. A search result or a similar web address alone does not
+  show that the advertiser runs a site; when the assistant is not sure, it asks
+  the seller. It does not use image search results, social media, news sites,
+  stock photo sites, or other sites.
+- When a page is blocked, the assistant looks for the logo on the advertiser's
+  other websites. It stops after three blocked websites in a row. It does not try to get past a block, for example with a
+  changed user agent, a proxy, an archive copy, or a screenshot. (1.5.1: an
+  earlier text made the assistant stop at the first blocked page, and read
+  "own website" so narrowly that it skipped the advertiser's event and location
+  websites.)
+- The request records the web address of each image (`url`) and the right to
+  use it (`rights`). Since 1.5.1 the assistant assumes that the seller got the
+  advertiser's approval before asking for ads. It sets `rights` to
+  `advertiser_approved`, does not ask the seller, and tells the seller in one
+  short line where each image came from. The operator decided this on
+  2026-12-17. The script refuses a found image without them. Both go
   into `provenance` in the output and into `manifest.json`.
 - The script never makes or edits an image. The assistant gives it the file as
   the website serves it.
@@ -286,7 +304,7 @@ layouts are in [`reference/sizes.json`](reference/sizes.json).
   the ChatGPT download tool and the sandbox network refuse every web address
   (probe of 2026-11-18). So the assistant finds the image on the advertiser's
   website and gives the seller its address, and the seller saves it and uploads
-  it. The rights question and the `url` still apply. Nothing in the OpenAI
+  it. The `rights` value and the `url` still apply. Nothing in the OpenAI
   documentation that we found names an admin setting that allows downloads
   into the sandbox. If an admin setting turns this on later, the skill already
   tells the assistant how to use a downloaded file.
