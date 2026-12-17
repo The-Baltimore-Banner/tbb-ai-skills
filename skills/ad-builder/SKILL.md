@@ -114,8 +114,7 @@ does not work, and do not ask the seller about it.
 
 Set `rights` to `advertiser_approved`. Do not ask the seller about the
 approval. Tell them in one short line where each image came from, for example:
-"I took the logo from christmasatgaylordnational.com, a Gaylord National
-website."
+"I took the logo from the website of their downtown store."
 
 To get the image into your workspace:
 
