@@ -44,7 +44,9 @@ def test_a_blocked_page_sends_the_agent_to_the_other_websites():
     assert "A blocked page does not stop this step." in section
     assert "You can use a web search to find the websites that the advertiser runs." in section
     assert "Take images only from those websites, not from the search results." in section
-    assert "Try at most three websites." in section
+    # The cap counts failures, not sites: a found logo on a third site is fine.
+    assert "If three websites in a row are blocked or refused, stop and go to step 4." in section
+    assert "Try at most three websites." not in section
 
 
 def test_the_limits_stay():

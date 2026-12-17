@@ -120,8 +120,8 @@ To get the image into your workspace:
 2. If a page is blocked or refused, for example with "403" or "not allowed",
    look for the logo on the other websites that the advertiser runs (see the
    list above), for example the main website of the brand, or a website of
-   the location or the event. A blocked page does not stop this step. Try
-   at most three websites.
+   the location or the event. A blocked page does not stop this step. If
+   three websites in a row are blocked or refused, stop and go to step 4.
 3. Write `"source": "found"`, the web address of the image file in `url`, and
    the seller's answer in `rights`. See `reference/request-format.md`.
 4. If you cannot save an image file into the workspace from any website that
